@@ -8,7 +8,7 @@ from app.extractor.base import BaseExtractor, MediaInfo
 from app.extractor.ytdlp_extractor import YtDlpExtractor
 
 AWEME_ID_RE = re.compile(r"/(?:video|note)/(\d+)")
-ROUTER_DATA_RE = re.compile(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>", re.DOTALL)
+ROUTER_DATA_RE = re.compile(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*;?\s*</script>", re.DOTALL)
 
 MOBILE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
@@ -29,10 +29,10 @@ def _parse_router_data(html: str) -> dict | None:
         data = json.loads(match.group(1))
     except json.JSONDecodeError:
         return None
-    loader_data = data.get("loaderData", {})
+    loader_data = data.get("loaderData") or {}
     for value in loader_data.values():
         if isinstance(value, dict) and "videoInfoRes" in value:
-            items = value["videoInfoRes"].get("item_list") or []
+            items = (value.get("videoInfoRes") or {}).get("item_list") or []
             if items:
                 return items[0]
     return None
@@ -55,38 +55,41 @@ class DouyinExtractor(BaseExtractor):
                 follow_redirects=True, timeout=20.0, headers=headers
             ) as client:
                 resp = await client.get(url)
-                final_url = str(resp.url)
-                aweme_id = extract_aweme_id_from_url(final_url)
+                resolved_url = str(resp.url)
+                aweme_id = extract_aweme_id_from_url(resolved_url)
 
                 if aweme_id:
+                    final_url = resolved_url
                     share_url = f"https://www.iesdouyin.com/share/video/{aweme_id}/"
                     page_resp = await client.get(share_url)
                     item = _parse_router_data(page_resp.text)
                     if item:
                         play_urls = (
-                            item.get("video", {})
-                            .get("play_addr", {})
-                            .get("url_list", [])
+                            ((item.get("video") or {}).get("play_addr") or {})
+                            .get("url_list")
+                            or []
                         )
                         if play_urls:
                             stream_url = play_urls[0].replace("playwm", "play")
                             media_resp = await client.get(stream_url)
                             media_resp.raise_for_status()
-                            media_path = work_dir / f"{aweme_id}.mp4"
-                            media_path.write_bytes(media_resp.content)
-                            title = (item.get("desc") or f"抖音视频_{aweme_id}").strip()
-                            author = (
-                                item.get("author", {}).get("nickname") or "抖音用户"
-                            ).strip()
-                            duration_ms = item.get("duration") or 0
-                            return MediaInfo(
-                                title=title,
-                                author=author,
-                                platform="douyin",
-                                url=f"https://www.douyin.com/video/{aweme_id}",
-                                duration=int(duration_ms / 1000) if duration_ms else None,
-                                audio_path=media_path,
-                            )
+                            content_type = media_resp.headers.get("content-type", "").lower()
+                            if media_resp.content and not content_type.startswith("text/html"):
+                                media_path = work_dir / f"{aweme_id}.mp4"
+                                media_path.write_bytes(media_resp.content)
+                                title = (item.get("desc") or f"抖音视频_{aweme_id}").strip()
+                                author = (
+                                    (item.get("author") or {}).get("nickname") or "抖音用户"
+                                ).strip()
+                                duration_ms = item.get("duration") or 0
+                                return MediaInfo(
+                                    title=title,
+                                    author=author,
+                                    platform="douyin",
+                                    url=f"https://www.douyin.com/video/{aweme_id}",
+                                    duration=int(duration_ms / 1000) if duration_ms else None,
+                                    audio_path=media_path,
+                                )
         except httpx.HTTPError:
             pass
 
