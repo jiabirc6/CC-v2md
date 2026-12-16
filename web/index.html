@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video2MD — 视频转 AI 笔记</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+  <header class="border-b border-slate-800 bg-slate-900/70 backdrop-blur sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span class="text-xl font-bold tracking-tight text-indigo-400">Video2MD</span>
+        <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-400">抖音 · X · YouTube</span>
+      </div>
+      <div id="healthBadge" class="text-xs text-slate-400">检查环境中...</div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Left/Main column -->
+    <section class="lg:col-span-8 flex flex-col gap-4">
+      <form id="submitForm" class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col gap-3">
+        <label for="urlInput" class="text-sm font-medium text-slate-300">
+          粘贴视频链接或抖音分享口令
+        </label>
+        <textarea
+          id="urlInput"
+          rows="3"
+          placeholder="例如：7.43 复制打开抖音... https://v.douyin.com/xxx/ 或 YouTube / X 链接"
+          class="w-full rounded-lg bg-slate-950 border border-slate-700 p-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+        ></textarea>
+        <div class="flex items-center justify-between gap-3">
+          <span id="formError" class="text-xs text-rose-400"></span>
+          <button
+            type="submit"
+            id="submitBtn"
+            class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition disabled:opacity-50"
+          >
+            开始转换
+          </button>
+        </div>
+      </form>
+
+      <!-- Progress Card -->
+      <div id="progressCard" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="flex items-center justify-between text-sm">
+          <span id="progressStatus" class="font-medium text-indigo-400">处理中...</span>
+          <span id="progressStage" class="text-slate-400"></span>
+        </div>
+        <div class="mt-2 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+          <div id="progressBar" class="h-full bg-indigo-500 transition-all duration-300" style="width: 20%"></div>
+        </div>
+      </div>
+
+      <!-- Result Card -->
+      <div id="resultCard" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h2 id="resultTitle" class="font-semibold text-base text-slate-100"></h2>
+            <p id="resultMeta" class="text-xs text-slate-400 mt-0.5"></p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="toggleViewBtn" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700">查看源码</button>
+            <button id="copyBtn" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700">复制 MD</button>
+            <button id="downloadBtn" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700">下载 .md</button>
+            <button id="exportBtn" class="hidden px-3 py-1.5 text-xs rounded-lg bg-emerald-700 hover:bg-emerald-600">导出到目录</button>
+            <button id="resummarizeBtn" class="hidden px-3 py-1.5 text-xs rounded-lg bg-amber-700 hover:bg-amber-600">重新整理</button>
+          </div>
+        </div>
+        <article id="markdownPreview" class="prose prose-invert max-w-none text-sm leading-relaxed"></article>
+        <pre id="markdownSource" class="hidden bg-slate-950 p-3 rounded-lg text-xs text-slate-300 overflow-x-auto whitespace-pre-wrap"></pre>
+      </div>
+    </section>
+
+    <!-- History Sidebar -->
+    <aside class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col gap-3 h-fit">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-slate-200">历史记录</h3>
+        <button id="refreshHistoryBtn" class="text-xs text-slate-400 hover:text-slate-200">刷新</button>
+      </div>
+      <div id="historyList" class="flex flex-col gap-2 text-sm"></div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

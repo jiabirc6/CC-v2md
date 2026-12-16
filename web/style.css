@@ -1,0 +1,7 @@
+.prose h1 { font-size: 1.25rem; font-weight: 700; margin: 0.75rem 0; color: #f8fafc; }
+.prose h2 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 0.5rem; color: #a5b4fc; }
+.prose ul { list-style: disc; padding-left: 1.25rem; margin: 0.5rem 0; }
+.prose li { margin: 0.25rem 0; }
+.prose p { margin: 0.5rem 0; color: #cbd5e1; }
+.prose blockquote { border-left: 3px solid #6366f1; padding-left: 0.75rem; color: #94a3b8; margin: 0.5rem 0; }
+.prose hr { border-color: #1e293b; margin: 1rem 0; }
