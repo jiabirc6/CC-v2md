@@ -1,4 +1,8 @@
+import { mountLandscape } from "/static/plum-engine.js";
+
 const htmlEl = document.documentElement;
+const plumCanvas = document.getElementById("plumCanvas");
+const sealBreezeBtn = document.getElementById("sealBreezeBtn");
 const themeToggleBtn = document.getElementById("themeToggleBtn");
 const authGate = document.getElementById("authGate");
 const authForm = document.getElementById("authForm");
@@ -37,6 +41,7 @@ const platformFilters = document.getElementById("platformFilters");
 const refreshHistoryBtn = document.getElementById("refreshHistoryBtn");
 const healthBadge = document.getElementById("healthBadge");
 
+let plumInstance = null;
 let currentTask = null;
 let selectedStyle = "standard";
 let activePlatformFilter = "all";
@@ -57,15 +62,63 @@ const STAGE_WIDTH = {
 };
 
 const PLATFORM_LABELS = {
-  douyin: { label: "抖音", cls: "bg-rose-500/15 text-rose-500" },
-  youtube: { label: "YouTube", cls: "bg-red-500/15 text-red-500" },
-  x: { label: "X", cls: "bg-sky-500/15 text-sky-500" },
-  bilibili: { label: "B站", cls: "bg-pink-500/15 text-pink-500" },
-  generic: { label: "网页", cls: "bg-slate-500/15 text-slate-400" },
+  douyin: { label: "抖音", cls: "bg-rose-500/15 text-rose-600 dark:text-rose-400" },
+  youtube: { label: "YouTube", cls: "bg-red-500/15 text-red-600 dark:text-red-400" },
+  x: { label: "X", cls: "bg-sky-500/15 text-sky-600 dark:text-sky-400" },
+  bilibili: { label: "B站", cls: "bg-pink-500/15 text-pink-600 dark:text-pink-400" },
+  generic: { label: "网页", cls: "bg-stone-500/15 text-stone-600 dark:text-stone-400" },
 };
 
+function readDimBoxes() {
+  const origin = plumCanvas.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const boxes = [];
+  for (const el of document.querySelectorAll("[data-ink-dim]")) {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1 || r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) {
+      continue;
+    }
+    boxes.push({
+      left: r.left - origin.left,
+      top: r.top - origin.top,
+      right: r.right - origin.left,
+      bottom: r.bottom - origin.top,
+    });
+  }
+  return boxes;
+}
+
+function initPlumBackground() {
+  if (!plumCanvas) return;
+  const isDark = htmlEl.classList.contains("dark");
+  const isCoarse = window.matchMedia("(pointer: coarse), (max-width: 639px)").matches;
+  plumInstance = mountLandscape(plumCanvas, {
+    theme: isDark ? "dark" : "light",
+    density: "medium",
+    fps: 30,
+    maxDpr: () => (isCoarse ? 1 : 2),
+    getDimBoxes: readDimBoxes,
+  });
+
+  let raf = 0;
+  const remeasure = () => {
+    if (!raf) {
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        plumInstance?.measure();
+      });
+    }
+  };
+  window.addEventListener("scroll", remeasure, { passive: true });
+  window.addEventListener("resize", remeasure, { passive: true });
+  if (typeof ResizeObserver !== "undefined" && document.body) {
+    new ResizeObserver(remeasure).observe(document.body);
+  }
+}
+
 function initTheme() {
-  const saved = localStorage.getItem("cc_v2md_theme") || "dark";
+  const saved = localStorage.getItem("cc_v2md_theme") || "light";
   htmlEl.classList.toggle("dark", saved === "dark");
   themeToggleBtn.textContent = saved === "dark" ? "☀️" : "🌙";
 }
@@ -75,6 +128,12 @@ themeToggleBtn.onclick = () => {
   htmlEl.classList.toggle("dark", isDark);
   localStorage.setItem("cc_v2md_theme", isDark ? "dark" : "light");
   themeToggleBtn.textContent = isDark ? "☀️" : "🌙";
+  plumInstance?.setTheme(isDark, 420);
+};
+
+sealBreezeBtn.onclick = () => {
+  const rect = sealBreezeBtn.getBoundingClientRect();
+  plumInstance?.breeze({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }, 1.2);
 };
 
 styleGroup.querySelectorAll(".style-pill").forEach((btn) => {
@@ -156,8 +215,8 @@ async function checkHealth() {
     canExport = Boolean(data.export_dir);
     healthBadge.textContent = data.ffmpeg ? "环境就绪" : "缺少 ffmpeg";
     healthBadge.className = data.ffmpeg
-      ? "text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-500"
-      : "text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500";
+      ? "text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+      : "text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400";
 
     if (data.auth_required && !data.authenticated) {
       authGate.classList.remove("hidden");
@@ -197,6 +256,7 @@ async function loadHistory() {
   if (!res.ok) return;
   allHistoryItems = await res.json();
   renderHistoryList();
+  plumInstance?.measure();
 }
 
 function renderHistoryList() {
@@ -212,11 +272,11 @@ function renderHistoryList() {
 
   historyList.innerHTML = filtered.length
     ? ""
-    : '<p class="text-xs text-slate-500 py-2 text-center">暂无匹配记录</p>';
+    : '<p class="text-xs py-2 text-center" style="color: var(--muted-fg);">暂无匹配记录</p>';
 
   for (const item of filtered) {
     const row = document.createElement("div");
-    row.className = "p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/60 cursor-pointer flex items-center justify-between gap-2 transition";
+    row.className = "history-item cursor-pointer flex items-center justify-between gap-2";
 
     const info = document.createElement("div");
     info.className = "min-w-0 flex-1";
@@ -224,14 +284,16 @@ function renderHistoryList() {
     titleEl.className = "text-xs font-medium truncate";
     titleEl.textContent = item.title || item.url;
     const metaEl = document.createElement("div");
-    metaEl.className = "text-[11px] text-slate-500 mt-0.5";
+    metaEl.className = "text-[11px] mt-0.5";
+    metaEl.style.color = "var(--muted-fg)";
     const pLabel = PLATFORM_LABELS[item.platform]?.label || item.platform;
     metaEl.textContent = `${pLabel} · ${item.status}`;
     info.append(titleEl, metaEl);
     info.onclick = () => openTask(item.id);
 
     const delBtn = document.createElement("button");
-    delBtn.className = "text-xs text-slate-400 hover:text-rose-500 px-1";
+    delBtn.className = "text-xs px-1 hover:opacity-75";
+    delBtn.style.color = "var(--muted-fg)";
     delBtn.title = "删除";
     delBtn.textContent = "✕";
     delBtn.onclick = async (e) => {
@@ -269,25 +331,32 @@ function renderTask(task) {
   const pInfo = PLATFORM_LABELS[task.platform] || PLATFORM_LABELS.generic;
   resultBadges.innerHTML = "";
 
-  const addBadge = (text, cls) => {
+  const addBadge = (text, cls, inlineStyle = "") => {
     const span = document.createElement("span");
     span.className = `px-2 py-0.5 rounded-full font-medium ${cls}`;
+    if (inlineStyle) span.setAttribute("style", inlineStyle);
     span.textContent = text;
     resultBadges.appendChild(span);
   };
 
   addBadge(pInfo.label, pInfo.cls);
-  addBadge(`作者: ${task.author || "未知"}`, "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300");
+  addBadge(`作者: ${task.author || "未知"}`, "ink-badge");
   if (fm.duration && fm.duration !== "未知") {
-    addBadge(`时长: ${fm.duration}`, "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300");
+    addBadge(`时长: ${fm.duration}`, "ink-badge");
   }
-  addBadge(task.status, task.status === "completed" ? "bg-emerald-500/15 text-emerald-500" : "bg-amber-500/15 text-amber-500");
+  addBadge(
+    task.status,
+    task.status === "completed"
+      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+      : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+  );
 
   const link = document.createElement("a");
   link.href = task.url;
   link.target = "_blank";
   link.rel = "noopener";
-  link.className = "text-indigo-500 hover:underline";
+  link.className = "hover:underline font-medium";
+  link.style.color = "var(--accent-ink)";
   link.textContent = "原视频 ↗";
   resultBadges.appendChild(link);
 
@@ -295,11 +364,12 @@ function renderTask(task) {
   markdownPreview.innerHTML = marked.parse(stripFrontmatterAndMetaLine(task.markdown));
   exportBtn.classList.toggle("hidden", !canExport);
   resummarizeBtn.classList.toggle("hidden", !task.transcript);
+  plumInstance?.measure();
 }
 
 function listenTask(taskId) {
   progressCard.classList.remove("hidden");
-  progressBar.className = "h-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-300";
+  progressBar.style.background = "var(--marker)";
   startTimer();
   const es = new EventSource(`/api/tasks/${taskId}/events`);
   es.onmessage = async (event) => {
@@ -307,15 +377,13 @@ function listenTask(taskId) {
     progressStage.textContent = data.message;
     progressBar.style.width = STAGE_WIDTH[data.status] || "50%";
     updateStepIndicators(data.status, data.message || "");
-    if (data.status === "failed") {
-      progressBar.className = "h-full bg-rose-500 transition-all duration-300";
-    }
     if (data.done) {
       es.close();
       stopTimer();
       submitBtn.disabled = false;
       await openTask(taskId);
       await loadHistory();
+      plumInstance?.breeze(undefined, 0.8);
     }
   };
   es.onerror = () => {
@@ -430,6 +498,7 @@ function checkUrlQueryParam() {
 
 refreshHistoryBtn.onclick = loadHistory;
 initTheme();
+initPlumBackground();
 checkHealth().then((ok) => {
   if (ok) {
     loadHistory();

@@ -1,70 +1,245 @@
+:root {
+  color-scheme: light;
+  --background: #f6f2e8;
+  --foreground: #1e1d1a;
+  --card: #fbf8f1;
+  --secondary: #ece6d8;
+  --muted-fg: #635e54;
+  --border: rgb(38 35 28 / 13%);
+  --marker: #b5382a;
+  --accent-ink: #3d6478;
+  --jade: #4a6b4e;
+  --corner-ink: rgb(38 35 28 / 28%);
+  --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "FangSong", "SimSun", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #141513;
+  --foreground: #ece7dc;
+  --card: #1c1d1a;
+  --secondary: #272824;
+  --muted-fg: #9d988c;
+  --border: rgb(236 231 220 / 12%);
+  --marker: #d86452;
+  --accent-ink: #7fa6bd;
+  --jade: #7ca382;
+  --corner-ink: rgb(236 231 220 / 22%);
+}
+
+html, body {
+  background-color: var(--background);
+  color: var(--foreground);
+  transition: background-color 0.35s ease, color 0.35s ease;
+}
+
+/* 宣纸纤维肌理 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.036;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+.dark body::before { opacity: 0.026; }
+
+/* 梅花水墨画布 */
+.winter-bg-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.winter-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.font-serif-ink { font-family: var(--serif); }
+.font-mono-ink { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.ink-header {
+  border-bottom: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--background) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* 朱砂方印 */
+.ink-seal {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.3rem;
+  border: 1.5px solid var(--marker);
+  color: var(--marker);
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--marker) 7%, transparent);
+  cursor: pointer;
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+.ink-seal:hover {
+  transform: scale(1.06);
+  background: color-mix(in srgb, var(--marker) 14%, transparent);
+}
+
+/* 宣纸卷轴卡片 */
+.ink-card {
+  position: relative;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--card) 76%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--background) 60%, transparent),
+    0 2px 12px -2px rgb(24 22 18 / 6%);
+  background-image:
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink));
+  background-size: 10px 1px, 1px 10px;
+  background-position: top left, top left, top right, top right, bottom left, bottom left, bottom right, bottom right;
+  background-repeat: no-repeat;
+}
+
+.ink-input {
+  border-radius: 0.55rem;
+  border: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--background) 82%, transparent);
+  color: var(--foreground);
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.ink-input:focus { border-color: var(--marker); }
+
+.ink-badge {
+  background-color: var(--secondary);
+  color: var(--muted-fg);
+}
+
+.ink-icon-btn {
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--card) 70%, transparent);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.ink-icon-btn:hover { border-color: var(--marker); }
+
+.ink-btn-primary {
+  border-radius: 0.55rem;
+  background-color: var(--marker);
+  color: #fffaf5;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+.ink-btn-primary:hover { opacity: 0.9; }
+.ink-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
 .style-pill {
   padding: 0.35rem 0.7rem;
   font-size: 0.75rem;
   border-radius: 9999px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  color: #64748b;
+  border: 1px solid var(--border);
+  color: var(--muted-fg);
+  background-color: color-mix(in srgb, var(--background) 60%, transparent);
   transition: all 0.15s ease;
 }
-.dark .style-pill { color: #94a3b8; }
-.style-pill:hover { border-color: #6366f1; color: #6366f1; }
+.style-pill:hover { border-color: var(--marker); color: var(--marker); }
 .style-pill.active {
-  background: rgba(99, 102, 241, 0.14);
-  border-color: #6366f1;
-  color: #4f46e5;
+  background: color-mix(in srgb, var(--marker) 13%, transparent);
+  border-color: var(--marker);
+  color: var(--marker);
   font-weight: 600;
 }
-.dark .style-pill.active { color: #a5b4fc; }
 
 .filter-pill {
   padding: 0.2rem 0.55rem;
   font-size: 0.7rem;
-  border-radius: 0.5rem;
-  background: rgba(148, 163, 184, 0.12);
-  color: #64748b;
+  border-radius: 0.45rem;
+  background: var(--secondary);
+  color: var(--muted-fg);
   transition: all 0.15s ease;
 }
-.dark .filter-pill { color: #94a3b8; }
 .filter-pill.active {
-  background: #4f46e5;
-  color: #ffffff;
+  background: var(--marker);
+  color: #fffaf5;
 }
 
 .step-item {
   padding: 0.35rem 0.25rem;
-  border-radius: 0.5rem;
-  background: rgba(148, 163, 184, 0.1);
-  color: #64748b;
+  border-radius: 0.45rem;
+  background: var(--secondary);
+  color: var(--muted-fg);
   transition: all 0.2s ease;
 }
 .step-item.active {
-  background: rgba(99, 102, 241, 0.16);
-  color: #6366f1;
+  background: color-mix(in srgb, var(--marker) 16%, transparent);
+  color: var(--marker);
   font-weight: 600;
 }
-.dark .step-item.active { color: #a5b4fc; }
 .step-item.done {
-  background: rgba(16, 185, 129, 0.15);
-  color: #059669;
+  background: color-mix(in srgb, var(--jade) 18%, transparent);
+  color: var(--jade);
 }
-.dark .step-item.done { color: #34d399; }
 
 .btn-secondary {
   padding: 0.375rem 0.75rem;
   font-size: 0.75rem;
   border-radius: 0.5rem;
-  background: rgba(148, 163, 184, 0.14);
-  transition: background 0.15s ease;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--secondary) 80%, transparent);
+  color: var(--foreground);
+  transition: border-color 0.15s ease;
 }
-.btn-secondary:hover { background: rgba(148, 163, 184, 0.25); }
+.btn-secondary:hover { border-color: var(--marker); }
+
+.history-item {
+  padding: 0.625rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background) 70%, transparent);
+  transition: border-color 0.15s ease;
+}
+.history-item:hover { border-color: var(--marker); }
 
 .prose h1 { display: none; }
-.prose h2 { font-size: 1.05rem; font-weight: 700; margin: 1.1rem 0 0.5rem; color: #4f46e5; }
-.dark .prose h2 { color: #a5b4fc; }
+.prose h2 {
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 1.1rem 0 0.5rem;
+  color: var(--marker);
+}
 .prose ul { list-style: disc; padding-left: 1.25rem; margin: 0.5rem 0; }
 .prose li { margin: 0.3rem 0; }
-.prose p { margin: 0.55rem 0; color: #334155; }
-.dark .prose p { color: #cbd5e1; }
-.prose blockquote { border-left: 3px solid #6366f1; padding-left: 0.75rem; color: #64748b; margin: 0.6rem 0; }
-.dark .prose blockquote { color: #94a3b8; }
-.prose hr { border-color: rgba(148, 163, 184, 0.25); margin: 1rem 0; }
+.prose p { margin: 0.55rem 0; color: var(--foreground); opacity: 0.92; }
+.prose blockquote {
+  border-left: 3px solid var(--marker);
+  padding-left: 0.75rem;
+  color: var(--muted-fg);
+  margin: 0.6rem 0;
+}
+.prose hr { border-color: var(--border); margin: 1rem 0; }
