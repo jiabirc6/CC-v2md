@@ -4,6 +4,13 @@ from urllib.parse import urlparse
 
 URL_PATTERN = re.compile(r"https?://[^\s<>\"'\]）)】，。！？]+", re.IGNORECASE)
 
+PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
+    "douyin": ("douyin.com", "iesdouyin.com"),
+    "youtube": ("youtube.com", "youtu.be"),
+    "x": ("x.com", "twitter.com", "t.co"),
+    "bilibili": ("bilibili.com", "b23.tv"),
+}
+
 
 @dataclass(frozen=True)
 class ParsedLink:
@@ -16,14 +23,9 @@ class ParsedLink:
 def detect_platform(url: str) -> str:
     """Identify the video platform from the URL hostname."""
     host = (urlparse(url).hostname or "").lower()
-    if any(d in host for d in ("douyin.com", "iesdouyin.com")):
-        return "douyin"
-    if any(d in host for d in ("youtube.com", "youtu.be")):
-        return "youtube"
-    if any(d in host for d in ("x.com", "twitter.com", "t.co")):
-        return "x"
-    if any(d in host for d in ("bilibili.com", "b23.tv")):
-        return "bilibili"
+    for platform, domains in PLATFORM_DOMAINS.items():
+        if any(host == d or host.endswith(f".{d}") for d in domains):
+            return platform
     return "generic"
 
 

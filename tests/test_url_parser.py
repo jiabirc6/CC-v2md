@@ -36,3 +36,8 @@ def test_parse_bilibili_url():
 def test_parse_invalid_input_raises():
     with pytest.raises(ValueError, match="未识别到有效的视频链接"):
         parse_video_input("这里没有任何网址，只是一段纯文字")
+
+
+def test_parse_generic_domains_not_misclassified():
+    assert parse_video_input("https://www.reddit.com/r/python/123").platform == "generic"
+    assert parse_video_input("https://www.netflix.com/watch/1").platform == "generic"
