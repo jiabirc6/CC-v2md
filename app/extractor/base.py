@@ -28,7 +28,7 @@ def clean_subtitle_text(raw: str) -> str:
         line = raw_line.strip()
         if not line:
             continue
-        if line.startswith(("WEBVTT", "Kind:", "Language:", "NOTE")):
+        if line.startswith(("WEBVTT", "Kind:", "Language:")) or line == "NOTE" or line.startswith(("NOTE ", "NOTE\t")):
             continue
         if _TIMESTAMP_RE.match(line) or _INDEX_RE.match(line):
             continue

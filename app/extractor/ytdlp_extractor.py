@@ -45,7 +45,7 @@ def _find_best_subtitle(output_dir: Path) -> str | None:
 
 
 def _find_media_file(output_dir: Path) -> Path | None:
-    ignore_exts = {".vtt", ".srt", ".part", ".ytdl", ".json"}
+    ignore_exts = {".vtt", ".srt", ".ass", ".ttml", ".lrc", ".part", ".ytdl", ".json"}
     candidates = [
         p for p in output_dir.iterdir()
         if p.is_file() and p.suffix.lower() not in ignore_exts
@@ -67,8 +67,14 @@ class YtDlpExtractor(BaseExtractor):
             cookies_file=self.settings.cookies_file,
             use_proxy=use_proxy,
         )
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except yt_dlp.utils.DownloadError as exc:
+            raise RuntimeError(f"yt-dlp 解析/下载失败: {exc}") from exc
+
+        if not info:
+            raise RuntimeError("未能获取到视频元信息")
 
         title = (info.get("title") or "未命名视频").strip()
         author = (info.get("uploader") or info.get("channel") or "未知作者").strip()
