@@ -125,10 +125,20 @@ class ASRClient:
                     ],
                     "temperature": 0.1,
                 }
-                try:
-                    resp = await client.post(endpoint, json=payload)
-                except httpx.HTTPError as exc:
-                    raise RuntimeError(f"Gemini ASR 请求失败: {exc}") from exc
+                resp: httpx.Response | None = None
+                for attempt in range(3):
+                    try:
+                        resp = await client.post(endpoint, json=payload)
+                    except httpx.HTTPError as exc:
+                        if attempt < 2:
+                            await asyncio.sleep(2 * (attempt + 1))
+                            continue
+                        raise RuntimeError(f"Gemini ASR 请求失败: {exc}") from exc
+                    if resp.status_code in (429, 503) and attempt < 2:
+                        await asyncio.sleep(2 * (attempt + 1))
+                        continue
+                    break
+                assert resp is not None
                 if resp.status_code >= 400:
                     raise RuntimeError(f"Gemini ASR 接口报错 ({resp.status_code}): {resp.text[:300]}")
                 try:

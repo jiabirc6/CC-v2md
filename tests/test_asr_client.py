@@ -139,3 +139,40 @@ async def test_asr_client_gemini_audio(tmp_path: Path):
     result = await client.transcribe_chunks([chunk])
     assert result == "这是 Gemini 转录的逐字稿"
 
+
+@pytest.mark.asyncio
+async def test_asr_client_gemini_retries_on_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake-mp3")
+    attempts = 0
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.transcriber.asr_client.asyncio.sleep", no_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 2:
+            return httpx.Response(503, text="high demand")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "重试后成功"}}]},
+        )
+
+    settings = Settings(
+        _env_file=None,
+        asr_provider="gemini",
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_api_key="gemini-key",
+        llm_model="gemini-3.5-flash-lite",
+        llm_use_proxy=False,
+    )
+    client = ASRClient(settings, transport=httpx.MockTransport(handler))
+    result = await client.transcribe_chunks([chunk])
+    assert result == "重试后成功"
+    assert attempts == 2
+
