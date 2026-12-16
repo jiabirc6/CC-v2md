@@ -7,6 +7,7 @@ import uuid
 ALLOWED_UPDATE_FIELDS = frozenset({
     "url",
     "platform",
+    "style",
     "title",
     "author",
     "duration",
@@ -38,6 +39,7 @@ class TaskStore:
                     raw_input TEXT NOT NULL,
                     url TEXT NOT NULL,
                     platform TEXT NOT NULL,
+                    style TEXT DEFAULT 'standard',
                     title TEXT DEFAULT '',
                     author TEXT DEFAULT '',
                     duration INTEGER,
@@ -51,17 +53,25 @@ class TaskStore:
                 )
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "style" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN style TEXT DEFAULT 'standard'")
 
-    def create_task(self, raw_input: str, url: str, platform: str) -> str:
+    def create_task(
+        self, raw_input: str, url: str, platform: str, style: str = "standard"
+    ) -> str:
         task_id = uuid.uuid4().hex[:12]
         now = datetime.now().isoformat(timespec="seconds")
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO tasks (id, raw_input, url, platform, status, stage_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'pending', '等待处理', ?, ?)
+                INSERT INTO tasks (id, raw_input, url, platform, style, status, stage_message, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'pending', '等待处理', ?, ?)
                 """,
-                (task_id, raw_input, url, platform, now, now),
+                (task_id, raw_input, url, platform, style, now, now),
             )
         return task_id
 
@@ -86,7 +96,7 @@ class TaskStore:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, url, platform, title, author, duration, status, stage_message, created_at, updated_at
+                SELECT id, url, platform, style, title, author, duration, status, stage_message, created_at, updated_at
                 FROM tasks
                 ORDER BY created_at DESC
                 LIMIT ?

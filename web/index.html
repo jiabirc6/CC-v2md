@@ -1,87 +1,166 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Video2MD — 视频转 AI 笔记</title>
+  <title>cc-v2md — 视频转 AI 笔记</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: "class" };
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
-  <header class="border-b border-slate-800 bg-slate-900/70 backdrop-blur sticky top-0 z-10">
-    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2">
-        <span class="text-xl font-bold tracking-tight text-indigo-400">Video2MD</span>
-        <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-400">抖音 · X · YouTube</span>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col transition-colors">
+  <!-- Header -->
+  <header class="border-b border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/75 backdrop-blur-md sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white font-bold text-xs shadow-sm">
+          cc
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-lg font-bold tracking-tight bg-gradient-to-r from-indigo-500 to-violet-500 bg-clip-text text-transparent">cc-v2md</span>
+            <span class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">抖音 · YouTube · X · B站</span>
+          </div>
+        </div>
       </div>
-      <div id="healthBadge" class="text-xs text-slate-400">检查环境中...</div>
+      <div class="flex items-center gap-2.5">
+        <span id="healthBadge" class="text-xs px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">检查环境中...</span>
+        <button id="themeToggleBtn" class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition" title="切换浅色/深色主题">
+          🌙
+        </button>
+      </div>
     </div>
   </header>
 
-  <main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <!-- Auth Gate -->
+  <div id="authGate" class="hidden flex-1 flex items-center justify-center px-4">
+    <form id="authForm" class="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col gap-4">
+      <div>
+        <h2 class="text-lg font-bold">输入访问口令</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">当前服务已开启访问保护，解锁后浏览器将自动记住状态。</p>
+      </div>
+      <input
+        id="authPasswordInput"
+        type="password"
+        placeholder="请输入 ACCESS_PASSWORD"
+        class="w-full rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-indigo-500"
+      />
+      <span id="authError" class="text-xs text-rose-500"></span>
+      <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition">
+        解锁进入
+      </button>
+    </form>
+  </div>
+
+  <!-- Main Workspace -->
+  <main id="mainWorkspace" class="max-w-6xl w-full mx-auto px-4 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6">
     <!-- Left/Main column -->
-    <section class="lg:col-span-8 flex flex-col gap-4">
-      <form id="submitForm" class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col gap-3">
-        <label for="urlInput" class="text-sm font-medium text-slate-300">
-          粘贴视频链接或抖音分享口令
-        </label>
+    <section class="lg:col-span-8 flex flex-col gap-5">
+      <form id="submitForm" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col gap-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label for="urlInput" class="text-sm font-semibold">粘贴视频链接或抖音分享口令</label>
+          <button type="button" id="pasteBtn" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition">
+            📋 粘贴并转换
+          </button>
+        </div>
+
         <textarea
           id="urlInput"
           rows="3"
           placeholder="例如：7.43 复制打开抖音... https://v.douyin.com/xxx/ 或 YouTube / X 链接"
-          class="w-full rounded-lg bg-slate-950 border border-slate-700 p-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+          class="w-full rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 p-3.5 text-sm focus:outline-none focus:border-indigo-500 transition"
         ></textarea>
-        <div class="flex items-center justify-between gap-3">
-          <span id="formError" class="text-xs text-rose-400"></span>
+
+        <!-- Style selector -->
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-1.5" id="styleGroup">
+            <button type="button" data-style="standard" class="style-pill active">📝 标准笔记</button>
+            <button type="button" data-style="ai_feed" class="style-pill">🤖 AI 喂料版</button>
+            <button type="button" data-style="polish" class="style-pill">✨ 逐字稿精校</button>
+            <button type="button" data-style="transcript_only" class="style-pill">📄 仅逐字稿</button>
+          </div>
           <button
             type="submit"
             id="submitBtn"
-            class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition disabled:opacity-50"
+            class="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-sm font-medium text-white shadow-sm transition disabled:opacity-50"
           >
             开始转换
           </button>
         </div>
+        <span id="formError" class="text-xs text-rose-500 empty:hidden"></span>
       </form>
 
-      <!-- Progress Card -->
-      <div id="progressCard" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <!-- 4-Step Progress Card -->
+      <div id="progressCard" class="hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col gap-3">
         <div class="flex items-center justify-between text-sm">
-          <span id="progressStatus" class="font-medium text-indigo-400">处理中...</span>
-          <span id="progressStage" class="text-slate-400"></span>
+          <span id="progressStage" class="font-medium text-indigo-600 dark:text-indigo-400">准备中...</span>
+          <span id="progressTimer" class="text-xs font-mono text-slate-400">00:00</span>
         </div>
-        <div class="mt-2 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
-          <div id="progressBar" class="h-full bg-indigo-500 transition-all duration-300" style="width: 20%"></div>
+        <div class="grid grid-cols-4 gap-2 text-center text-[11px]" id="stepIndicators">
+          <div data-step="extracting" class="step-item">1. 解析链接</div>
+          <div data-step="transcribing" class="step-item">2. 提取音轨</div>
+          <div data-step="transcribing_asr" class="step-item">3. 语音转写</div>
+          <div data-step="summarizing" class="step-item">4. AI 整理</div>
+        </div>
+        <div class="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+          <div id="progressBar" class="h-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-300" style="width: 15%"></div>
         </div>
       </div>
 
       <!-- Result Card -->
-      <div id="resultCard" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-          <div>
-            <h2 id="resultTitle" class="font-semibold text-base text-slate-100"></h2>
-            <p id="resultMeta" class="text-xs text-slate-400 mt-0.5"></p>
+      <div id="resultCard" class="hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col gap-4">
+        <div class="flex flex-col gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <h2 id="resultTitle" class="font-bold text-lg leading-snug"></h2>
+              <div id="resultBadges" class="flex flex-wrap items-center gap-2 mt-2 text-xs"></div>
+            </div>
           </div>
-          <div class="flex flex-wrap gap-2">
-            <button id="toggleViewBtn" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700">查看源码</button>
-            <button id="copyBtn" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700">复制 MD</button>
-            <button id="downloadBtn" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700">下载 .md</button>
-            <button id="exportBtn" class="hidden px-3 py-1.5 text-xs rounded-lg bg-emerald-700 hover:bg-emerald-600">导出到目录</button>
-            <button id="resummarizeBtn" class="hidden px-3 py-1.5 text-xs rounded-lg bg-amber-700 hover:bg-amber-600">重新整理</button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-2">
+              <button id="toggleViewBtn" class="btn-secondary">查看源码</button>
+              <button id="copyBtn" class="btn-secondary">📋 复制 MD</button>
+              <button id="downloadBtn" class="btn-secondary">⬇️ 下载 .md</button>
+              <button id="exportBtn" class="hidden px-3 py-1.5 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition">导出到目录</button>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <select id="resummarizeStyle" class="text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-1.5">
+                <option value="standard">标准笔记</option>
+                <option value="ai_feed">AI 喂料版</option>
+                <option value="polish">逐字稿精校</option>
+                <option value="transcript_only">仅逐字稿</option>
+              </select>
+              <button id="resummarizeBtn" class="px-3 py-1.5 text-xs rounded-lg bg-amber-600 hover:bg-amber-500 text-white transition">重新整理</button>
+            </div>
           </div>
         </div>
-        <article id="markdownPreview" class="prose prose-invert max-w-none text-sm leading-relaxed"></article>
-        <pre id="markdownSource" class="hidden bg-slate-950 p-3 rounded-lg text-xs text-slate-300 overflow-x-auto whitespace-pre-wrap"></pre>
+        <article id="markdownPreview" class="prose max-w-none text-sm leading-relaxed"></article>
+        <pre id="markdownSource" class="hidden bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl text-xs overflow-x-auto whitespace-pre-wrap"></pre>
       </div>
     </section>
 
     <!-- History Sidebar -->
-    <aside class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col gap-3 h-fit">
+    <aside class="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col gap-3 h-fit">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-slate-200">历史记录</h3>
-        <button id="refreshHistoryBtn" class="text-xs text-slate-400 hover:text-slate-200">刷新</button>
+        <h3 class="text-sm font-semibold">历史记录</h3>
+        <button id="refreshHistoryBtn" class="text-xs text-slate-500 hover:text-indigo-500 transition">刷新</button>
       </div>
-      <div id="historyList" class="flex flex-col gap-2 text-sm"></div>
+      <input
+        id="historySearch"
+        type="text"
+        placeholder="搜索标题或链接..."
+        class="w-full rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-3 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+      />
+      <div class="flex flex-wrap gap-1.5" id="platformFilters">
+        <button type="button" data-platform="all" class="filter-pill active">全部</button>
+        <button type="button" data-platform="douyin" class="filter-pill">抖音</button>
+        <button type="button" data-platform="youtube" class="filter-pill">YouTube</button>
+        <button type="button" data-platform="x" class="filter-pill">X</button>
+      </div>
+      <div id="historyList" class="flex flex-col gap-2 text-sm max-h-[540px] overflow-y-auto pr-0.5"></div>
     </aside>
   </main>
 

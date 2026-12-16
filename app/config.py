@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     export_dir: str = ""
     auto_export: bool = False
+    access_password: str = ""
 
     @property
     def db_path(self) -> Path:

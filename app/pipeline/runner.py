@@ -93,13 +93,23 @@ class PipelineRunner:
 
             self.store.update_task(task_id, transcript=transcript)
 
-            self._emit(task_id, "summarizing", "正在调用 AI 整理为结构化 Markdown...")
+            style = (task.get("style") or "standard").strip()
             summary: str | None = None
             llm_error = ""
-            try:
-                summary = await self.llm_client.summarize(media, transcript)
-            except Exception as exc:
-                llm_error = str(exc)
+            if style == "transcript_only":
+                self._emit(task_id, "summarizing", "纯逐字稿模式，跳过 AI 总结...")
+                summary = "> 仅提取纯逐字稿模式，已跳过 AI 总结。"
+            else:
+                self._emit(task_id, "summarizing", "正在调用 AI 整理为结构化 Markdown...")
+                try:
+                    if style == "standard":
+                        summary = await self.llm_client.summarize(media, transcript)
+                    else:
+                        summary = await self.llm_client.summarize(
+                            media, transcript, style=style
+                        )
+                except Exception as exc:
+                    llm_error = str(exc)
 
             markdown = build_markdown(media, transcript, summary)
             final_status = "completed" if summary else "partial"
@@ -120,7 +130,7 @@ class PipelineRunner:
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    async def resummarize_task(self, task_id: str) -> dict:
+    async def resummarize_task(self, task_id: str, style: str = "standard") -> dict:
         task = self.store.get_task(task_id)
         if not task or not task.get("transcript"):
             raise ValueError("该任务没有可用于整理的逐字稿")
@@ -131,10 +141,18 @@ class PipelineRunner:
             url=task["url"],
             duration=task.get("duration"),
         )
-        summary = await self.llm_client.summarize(media, task["transcript"])
+        if style == "transcript_only":
+            summary = "> 仅提取纯逐字稿模式，已跳过 AI 总结。"
+        elif style == "standard":
+            summary = await self.llm_client.summarize(media, task["transcript"])
+        else:
+            summary = await self.llm_client.summarize(
+                media, task["transcript"], style=style
+            )
         markdown = build_markdown(media, task["transcript"], summary)
         self.store.update_task(
             task_id,
+            style=style,
             markdown=markdown,
             status="completed",
             stage_message="重新整理完成",
