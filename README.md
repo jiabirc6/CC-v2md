@@ -9,7 +9,10 @@
 ## 核心特性
 
 - **口令自动清洗**：直接粘贴抖音长段分享口令，自动提取 URL 并识别平台。
-- **字幕优先 + 极速转写**：YouTube 等带字幕视频直接提取字幕秒出；无字幕视频自动提取音轨并支持 3 种 ASR 后端：
+- **字幕优先 + YouTube 双重保障**：
+  - YouTube 等带字幕视频优先直接提取字幕秒出；
+  - 若部署在云服务器（如机房 IP）遇到 YouTube `Sign in to confirm you're not a bot` 风控拦截，且配置了 Google Gemini（`LLM_BASE_URL` 包含 `generativelanguage.googleapis.com`），系统会**自动降级为 `YouTube oembed` 获取标题作者 + Gemini 原生直读公开 YouTube 视频**，无需繁琐维护 `cookies.txt` 即可稳定转写。
+- **支持 3 种 ASR 后端**：
   - `gemini`（推荐）：直接复用 Gemini Key 进行云端音频听写，10~20 秒出稿，几乎不占服务器 CPU。
   - `api`：兼容任意 OpenAI `/audio/transcriptions` 接口（如硅基流动 `SenseVoiceSmall`、Groq Whisper）。
   - `local`：离线 `faster-whisper`，零 API 费用。
@@ -55,7 +58,9 @@ docker compose up -d --build
 
 启动后浏览器访问 `http://你的服务器IP:8000` 即可使用（如需修改端口，在 `.env` 中调整 `PORT=`）。
 
-> **提示（YouTube / 抖音风控）**：若服务器 IP 被 YouTube 要求登录验证，可在本地浏览器导出 `cookies.txt` 放到项目根目录，取消 `docker-compose.yml` 中 `cookies.txt` 挂载行的注释，并在 `.env` 设置 `COOKIES_FILE=/app/cookies.txt` 后执行 `docker compose up -d`。
+> **提示（YouTube / 抖音风控说明）**：
+> - 如果你使用的是上方推荐的 **Google Gemini 一体化配置**，YouTube 遇到机房 IP 机器人拦截时会自动走 `oembed + Gemini 原生直读` 兜底，通常**无需配置 `cookies.txt`** 即可直接转写公开视频。
+> - 若使用非 Gemini 的大模型后端，或需要抓取特定登录态视频，可在本地浏览器导出 Netscape 格式 `cookies.txt` 放到项目根目录，取消 `docker-compose.yml` 中 `cookies.txt` 挂载行的注释，并在 `.env` 设置 `COOKIES_FILE=/app/cookies.txt` 后执行 `docker compose up -d`。
 
 ---
 
