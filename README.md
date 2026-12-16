@@ -89,9 +89,3 @@ docker compose up -d --build
 ```bash
 python -m pytest -v
 ```
-
----
-
-## 致谢
-
-- 界面水墨梅花背景引擎移植自「岁寒四友 / winter-trio」主题（MIT License，详见 [web/NOTICE.txt](web/NOTICE.txt)）。
