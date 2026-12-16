@@ -114,3 +114,28 @@ async def test_asr_client_invalid_json_payload(tmp_path: Path):
     with pytest.raises(RuntimeError, match="ASR 返回格式异常"):
         await client.transcribe_chunks([chunk])
 
+
+@pytest.mark.asyncio
+async def test_asr_client_gemini_audio(tmp_path: Path):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake-mp3")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "这是 Gemini 转录的逐字稿"}}]},
+        )
+
+    settings = Settings(
+        _env_file=None,
+        asr_provider="gemini",
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_api_key="gemini-key",
+        llm_model="gemini-3.5-flash-lite",
+        llm_use_proxy=False,
+    )
+    client = ASRClient(settings, transport=httpx.MockTransport(handler))
+    result = await client.transcribe_chunks([chunk])
+    assert result == "这是 Gemini 转录的逐字稿"
+

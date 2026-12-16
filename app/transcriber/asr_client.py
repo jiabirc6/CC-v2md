@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from pathlib import Path
 import httpx
 
@@ -19,6 +20,8 @@ class ASRClient:
         provider = (self.settings.asr_provider or "api").strip().lower()
         if provider == "local":
             return await self._transcribe_local(chunks)
+        if provider == "gemini":
+            return await self._transcribe_gemini(chunks)
         if provider != "api":
             raise ValueError(f"不支持的 ASR_PROVIDER: {provider}")
 
@@ -81,3 +84,66 @@ class ASRClient:
         if not result:
             raise RuntimeError("本地语音识别结果为空")
         return result
+
+    async def _transcribe_gemini(self, chunks: list[Path]) -> str:
+        api_key = self.settings.asr_api_key or self.settings.llm_api_key
+        if not api_key:
+            raise RuntimeError("未配置 LLM_API_KEY，无法使用 Gemini 语音识别")
+
+        endpoint = f"{self.settings.llm_base_url.rstrip('/')}/chat/completions"
+        proxy = self.settings.proxy_url if (self.settings.asr_use_proxy or self.settings.llm_use_proxy) else None
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        client_kwargs: dict = {"timeout": 180.0, "headers": headers}
+        if self.transport is not None:
+            client_kwargs["transport"] = self.transport
+        elif proxy:
+            client_kwargs["proxy"] = proxy
+
+        texts: list[str] = []
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            for chunk in chunks:
+                audio_b64 = base64.b64encode(chunk.read_bytes()).decode("ascii")
+                payload = {
+                    "model": self.settings.llm_model,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "请将这段音频完整、准确地转录为文字。只输出转录后的纯文本内容，不要添加任何开场白、总结、标题或额外解释；如有多人对话请自然分段。",
+                                },
+                                {
+                                    "type": "input_audio",
+                                    "input_audio": {"data": audio_b64, "format": "mp3"},
+                                },
+                            ],
+                        }
+                    ],
+                    "temperature": 0.1,
+                }
+                try:
+                    resp = await client.post(endpoint, json=payload)
+                except httpx.HTTPError as exc:
+                    raise RuntimeError(f"Gemini ASR 请求失败: {exc}") from exc
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"Gemini ASR 接口报错 ({resp.status_code}): {resp.text[:300]}")
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise RuntimeError("Gemini ASR 返回格式异常") from exc
+                choices = data.get("choices") or [] if isinstance(data, dict) else []
+                content = (
+                    (choices[0].get("message", {}).get("content") or "").strip()
+                    if choices
+                    else ""
+                )
+                if content:
+                    texts.append(content)
+
+        if not texts:
+            raise RuntimeError("Gemini 语音识别结果为空")
+        return "\n".join(texts)

@@ -81,8 +81,13 @@ class PipelineRunner:
                 self._emit(task_id, "transcribing", "正在提取音轨并进行语音转写...")
                 if not media.audio_path:
                     raise RuntimeError("未获取到可用音频文件")
+                max_mb = (
+                    min(self.settings.max_audio_mb, 10)
+                    if (self.settings.asr_provider or "").strip().lower() == "gemini"
+                    else self.settings.max_audio_mb
+                )
                 chunks = await prepare_audio_chunks(
-                    media.audio_path, work_dir, max_mb=self.settings.max_audio_mb
+                    media.audio_path, work_dir, max_mb=max_mb
                 )
                 transcript = await self.asr_client.transcribe_chunks(chunks)
 
