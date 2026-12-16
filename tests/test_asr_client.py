@@ -31,3 +31,86 @@ async def test_asr_client_transcribe_chunks(tmp_path: Path):
     result = await client.transcribe_chunks([chunk1, chunk2])
     assert result == "第1段内容\n第2段内容"
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_asr_client_empty_chunks():
+    settings = Settings(_env_file=None, asr_api_key="test-key")
+    client = ASRClient(settings)
+    with pytest.raises(ValueError, match="音频切片列表为空"):
+        await client.transcribe_chunks([])
+
+
+@pytest.mark.asyncio
+async def test_asr_client_missing_api_key(tmp_path: Path):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake1")
+    settings = Settings(_env_file=None, asr_api_key="")
+    client = ASRClient(settings)
+    with pytest.raises(RuntimeError, match="ASR_API_KEY"):
+        await client.transcribe_chunks([chunk])
+
+
+@pytest.mark.asyncio
+async def test_asr_client_http_500_error(tmp_path: Path):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake1")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="internal server error")
+
+    settings = Settings(
+        _env_file=None,
+        asr_api_key="test-key",
+        asr_base_url="https://api.example.com/v1",
+    )
+    client = ASRClient(settings, transport=httpx.MockTransport(handler))
+    with pytest.raises(RuntimeError, match=r"ASR 接口报错 \(500\)"):
+        await client.transcribe_chunks([chunk])
+
+
+@pytest.mark.asyncio
+async def test_asr_client_invalid_provider(tmp_path: Path):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake1")
+    settings = Settings(_env_file=None, asr_api_key="test-key", asr_provider="unknown")
+    client = ASRClient(settings)
+    with pytest.raises(ValueError, match="不支持的 ASR_PROVIDER"):
+        await client.transcribe_chunks([chunk])
+
+
+@pytest.mark.asyncio
+async def test_asr_client_http_error(tmp_path: Path):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake1")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection failed", request=request)
+
+    settings = Settings(
+        _env_file=None,
+        asr_api_key="test-key",
+        asr_base_url="https://api.example.com/v1",
+    )
+    client = ASRClient(settings, transport=httpx.MockTransport(handler))
+    with pytest.raises(RuntimeError, match="ASR 请求失败"):
+        await client.transcribe_chunks([chunk])
+
+
+@pytest.mark.asyncio
+async def test_asr_client_invalid_json_payload(tmp_path: Path):
+    chunk = tmp_path / "c1.mp3"
+    chunk.write_bytes(b"fake1")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="not-json")
+
+    settings = Settings(
+        _env_file=None,
+        asr_api_key="test-key",
+        asr_base_url="https://api.example.com/v1",
+    )
+    client = ASRClient(settings, transport=httpx.MockTransport(handler))
+    with pytest.raises(RuntimeError, match="ASR 返回格式异常"):
+        await client.transcribe_chunks([chunk])
+

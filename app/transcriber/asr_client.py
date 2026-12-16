@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import httpx
 
@@ -12,8 +13,14 @@ class ASRClient:
         self.transport = transport
 
     async def transcribe_chunks(self, chunks: list[Path]) -> str:
-        if self.settings.asr_provider == "local":
+        if not chunks:
+            raise ValueError("音频切片列表为空")
+
+        provider = (self.settings.asr_provider or "api").strip().lower()
+        if provider == "local":
             return await self._transcribe_local(chunks)
+        if provider != "api":
+            raise ValueError(f"不支持的 ASR_PROVIDER: {provider}")
 
         if not self.settings.asr_api_key:
             raise RuntimeError("未配置 ASR_API_KEY，请在 .env 中填写语音识别 API Key")
@@ -34,10 +41,18 @@ class ASRClient:
                 with chunk.open("rb") as f:
                     files = {"file": (chunk.name, f, "audio/mpeg")}
                     data = {"model": self.settings.asr_model}
-                    resp = await client.post(endpoint, data=data, files=files)
+                    try:
+                        resp = await client.post(endpoint, data=data, files=files)
+                    except httpx.HTTPError as exc:
+                        raise RuntimeError(f"ASR 请求失败: {exc}") from exc
                 if resp.status_code >= 400:
                     raise RuntimeError(f"ASR 接口报错 ({resp.status_code}): {resp.text[:300]}")
-                payload = resp.json()
+                try:
+                    payload = resp.json()
+                except ValueError as exc:
+                    raise RuntimeError("ASR 返回格式异常") from exc
+                if not isinstance(payload, dict):
+                    raise RuntimeError("ASR 返回格式异常")
                 text = (payload.get("text") or "").strip()
                 if text:
                     texts.append(text)
@@ -53,8 +68,6 @@ class ASRClient:
             raise RuntimeError(
                 "ASR_PROVIDER=local 需要安装 faster-whisper: pip install faster-whisper"
             ) from exc
-
-        import asyncio
 
         def _run() -> str:
             model = WhisperModel(self.settings.local_whisper_model, compute_type="int8")
