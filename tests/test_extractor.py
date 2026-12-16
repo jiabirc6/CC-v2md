@@ -93,3 +93,40 @@ def test_ytdlp_extractor_wraps_download_error(tmp_path: Path, monkeypatch):
         extractor._run_sync("https://example.com/video", "youtube", tmp_path)
 
 
+@pytest.mark.asyncio
+async def test_ytdlp_extractor_youtube_falls_back_to_gemini(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "oembed" in str(request.url):
+            return httpx.Response(200, json={"title": "YT标题", "author_name": "YT作者"})
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "这是 Gemini 直接提取的逐字稿。"}]}}
+                ]
+            },
+        )
+
+    settings = Settings(
+        _env_file=None,
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_api_key="gemini-key",
+        llm_model="gemini-3.5-flash-lite",
+    )
+    extractor = YtDlpExtractor(settings, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(
+        extractor,
+        "_run_sync",
+        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("Sign in to confirm you're not a bot")),
+    )
+
+    media = await extractor.extract("https://youtu.be/abc", "youtube", tmp_path)
+    assert media.title == "YT标题"
+    assert media.author == "YT作者"
+    assert media.subtitles_text == "这是 Gemini 直接提取的逐字稿。"
+
+
