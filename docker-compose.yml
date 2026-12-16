@@ -1,0 +1,18 @@
+services:
+  cc-v2md:
+    build: .
+    container_name: cc-v2md
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - DATA_DIR=/app/data
+      - TEMP_DIR=/app/data/tmp
+    volumes:
+      - ./data:/app/data
+      # 如需配置 cookies.txt 解决 YouTube 风控，取消下方注释：
+      # - ./cookies.txt:/app/cookies.txt:ro
