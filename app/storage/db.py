@@ -16,6 +16,9 @@ ALLOWED_UPDATE_FIELDS = frozenset({
     "error_message",
     "transcript",
     "markdown",
+    "video_path",
+    "video_quality",
+    "video_size",
 })
 
 
@@ -48,6 +51,9 @@ class TaskStore:
                     error_message TEXT DEFAULT '',
                     transcript TEXT DEFAULT '',
                     markdown TEXT DEFAULT '',
+                    video_path TEXT DEFAULT '',
+                    video_quality TEXT DEFAULT '',
+                    video_size INTEGER,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -59,9 +65,21 @@ class TaskStore:
             }
             if "style" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN style TEXT DEFAULT 'standard'")
+            if "video_path" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN video_path TEXT DEFAULT ''")
+            if "video_quality" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN video_quality TEXT DEFAULT ''")
+            if "video_size" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN video_size INTEGER")
 
     def create_task(
-        self, raw_input: str, url: str, platform: str, style: str = "standard"
+        self,
+        raw_input: str,
+        url: str,
+        platform: str,
+        style: str = "standard",
+        status: str = "pending",
+        stage_message: str = "等待处理",
     ) -> str:
         task_id = uuid.uuid4().hex[:12]
         now = datetime.now().isoformat(timespec="seconds")
@@ -69,9 +87,9 @@ class TaskStore:
             conn.execute(
                 """
                 INSERT INTO tasks (id, raw_input, url, platform, style, status, stage_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 'pending', '等待处理', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (task_id, raw_input, url, platform, style, now, now),
+                (task_id, raw_input, url, platform, style, status, stage_message, now, now),
             )
         return task_id
 
@@ -96,7 +114,8 @@ class TaskStore:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, url, platform, style, title, author, duration, status, stage_message, created_at, updated_at
+                SELECT id, url, platform, style, title, author, duration, status, stage_message,
+                       video_path, video_quality, video_size, created_at, updated_at
                 FROM tasks
                 ORDER BY created_at DESC
                 LIMIT ?

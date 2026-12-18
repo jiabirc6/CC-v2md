@@ -14,6 +14,7 @@ const urlInput = document.getElementById("urlInput");
 const pasteBtn = document.getElementById("pasteBtn");
 const submitForm = document.getElementById("submitForm");
 const submitBtn = document.getElementById("submitBtn");
+const videoOnlyBtn = document.getElementById("videoOnlyBtn");
 const formError = document.getElementById("formError");
 const styleGroup = document.getElementById("styleGroup");
 
@@ -22,6 +23,18 @@ const progressStage = document.getElementById("progressStage");
 const progressTimer = document.getElementById("progressTimer");
 const progressBar = document.getElementById("progressBar");
 const stepIndicators = document.getElementById("stepIndicators");
+
+const videoPreviewCard = document.getElementById("videoPreviewCard");
+const videoPlatformBadge = document.getElementById("videoPlatformBadge");
+const videoCardTitle = document.getElementById("videoCardTitle");
+const videoCardMeta = document.getElementById("videoCardMeta");
+const videoQualitySelect = document.getElementById("videoQualitySelect");
+const loadVideoBtn = document.getElementById("loadVideoBtn");
+const downloadVideoBtn = document.getElementById("downloadVideoBtn");
+const transcribeFromVideoBtn = document.getElementById("transcribeFromVideoBtn");
+const videoError = document.getElementById("videoError");
+const videoPlayerWrap = document.getElementById("videoPlayerWrap");
+const videoPlayer = document.getElementById("videoPlayer");
 
 const resultCard = document.getElementById("resultCard");
 const resultTitle = document.getElementById("resultTitle");
@@ -50,6 +63,11 @@ let showingSource = false;
 let canExport = false;
 let timerInterval = null;
 let timerStart = 0;
+let videoPlatforms = new Set(["douyin", "x"]);
+let defaultVideoQuality = "720p";
+let videoExpanded = false;
+let videoLoading = false;
+let loadedVideoKey = "";
 
 const STAGE_WIDTH = {
   pending: "15%",
@@ -213,6 +231,13 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     canExport = Boolean(data.export_dir);
+    if (Array.isArray(data.video_platforms)) {
+      videoPlatforms = new Set(data.video_platforms);
+    }
+    if (data.default_video_quality) {
+      defaultVideoQuality = data.default_video_quality;
+      videoQualitySelect.value = defaultVideoQuality;
+    }
     healthBadge.textContent = data.ffmpeg ? "环境就绪" : "缺少 ffmpeg";
     healthBadge.className = data.ffmpeg
       ? "text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
@@ -287,7 +312,8 @@ function renderHistoryList() {
     metaEl.className = "text-[11px] mt-0.5";
     metaEl.style.color = "var(--muted-fg)";
     const pLabel = PLATFORM_LABELS[item.platform]?.label || item.platform;
-    metaEl.textContent = `${pLabel} · ${item.status}`;
+    const statusLabel = item.status === "video_only" ? "仅视频" : item.status;
+    metaEl.textContent = `${pLabel} · ${statusLabel}`;
     info.append(titleEl, metaEl);
     info.onclick = () => openTask(item.id);
 
@@ -299,6 +325,12 @@ function renderHistoryList() {
     delBtn.onclick = async (e) => {
       e.stopPropagation();
       await fetch(`/api/tasks/${item.id}`, { method: "DELETE" });
+      if (currentTask?.id === item.id) {
+        currentTask = null;
+        resetVideoPlayer();
+        videoPreviewCard.classList.add("hidden");
+        resultCard.classList.add("hidden");
+      }
       loadHistory();
     };
 
@@ -313,13 +345,127 @@ async function openTask(taskId) {
   renderTask(await res.json());
 }
 
+function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function resetVideoPlayer() {
+  videoExpanded = false;
+  loadedVideoKey = "";
+  videoPlayer.pause();
+  videoPlayer.removeAttribute("src");
+  videoPlayer.load();
+  videoPlayerWrap.classList.add("hidden");
+  loadVideoBtn.textContent = "▶ 加载视频";
+  videoError.textContent = "";
+}
+
+function renderVideoCard(task) {
+  if (!task || !videoPlatforms.has(task.platform)) {
+    resetVideoPlayer();
+    videoPreviewCard.classList.add("hidden");
+    return;
+  }
+
+  const switchingTask = loadedVideoKey && !loadedVideoKey.startsWith(`${task.id}:`);
+  if (switchingTask || !videoExpanded) {
+    resetVideoPlayer();
+  }
+
+  videoPreviewCard.classList.remove("hidden");
+  const pInfo = PLATFORM_LABELS[task.platform] || PLATFORM_LABELS.generic;
+  videoPlatformBadge.textContent = pInfo.label;
+  videoPlatformBadge.className = `px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${pInfo.cls}`;
+  videoCardTitle.textContent = task.title || task.url;
+
+  const preferredQuality = task.video_quality || defaultVideoQuality;
+  if (preferredQuality === "720p" || preferredQuality === "1080p") {
+    videoQualitySelect.value = preferredQuality;
+  }
+
+  const sizeText = formatFileSize(task.video_size);
+  if (task.video_path && sizeText) {
+    videoCardMeta.textContent = `已缓存 ${task.video_quality || defaultVideoQuality} · ${sizeText} · 点击即可播放或导出`;
+  } else {
+    videoCardMeta.textContent = "按需加载 · 点击「加载视频」在线观看或直接导出 MP4";
+  }
+
+  const canTranscribe = !task.markdown && task.status === "video_only";
+  transcribeFromVideoBtn.classList.toggle("hidden", !canTranscribe);
+  plumInstance?.measure();
+}
+
+async function prepareAndLoadVideo(autoExpand = true) {
+  if (!currentTask || videoLoading) return null;
+  const quality = videoQualitySelect.value || defaultVideoQuality;
+  const key = `${currentTask.id}:${quality}`;
+
+  if (autoExpand && videoExpanded && loadedVideoKey === key) {
+    resetVideoPlayer();
+    plumInstance?.measure();
+    return null;
+  }
+
+  videoLoading = true;
+  videoError.textContent = "";
+  loadVideoBtn.disabled = true;
+  downloadVideoBtn.disabled = true;
+  loadVideoBtn.textContent = `加载 ${quality} 中...`;
+
+  try {
+    const res = await fetch(`/api/tasks/${currentTask.id}/video/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quality }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      videoError.textContent = data.detail || "视频加载失败";
+      loadVideoBtn.textContent = videoExpanded ? "收起视频" : "▶ 加载视频";
+      return null;
+    }
+
+    if (data.task) {
+      currentTask = data.task;
+      videoCardTitle.textContent = currentTask.title || currentTask.url;
+      const sizeText = formatFileSize(data.size_bytes);
+      videoCardMeta.textContent = `已缓存 ${data.quality}${sizeText ? ` · ${sizeText}` : ""} · 可在线播放或导出`;
+      loadHistory();
+    }
+
+    if (autoExpand) {
+      videoExpanded = true;
+      loadedVideoKey = key;
+      videoPlayer.src = `${data.stream_url}&t=${Date.now()}`;
+      videoPlayerWrap.classList.remove("hidden");
+      loadVideoBtn.textContent = "收起视频";
+      plumInstance?.measure();
+    } else {
+      loadVideoBtn.textContent = videoExpanded ? "收起视频" : "▶ 加载视频";
+    }
+    return data;
+  } catch {
+    videoError.textContent = "网络请求失败，请重试";
+    loadVideoBtn.textContent = videoExpanded ? "收起视频" : "▶ 加载视频";
+    return null;
+  } finally {
+    videoLoading = false;
+    loadVideoBtn.disabled = false;
+    downloadVideoBtn.disabled = false;
+  }
+}
+
 function renderTask(task) {
   currentTask = task;
+  renderVideoCard(task);
   if (!task.markdown) {
     resultCard.classList.add("hidden");
     if (task.status === "failed" && task.error_message) {
       formError.textContent = `任务失败：${task.error_message}`;
     }
+    plumInstance?.measure();
     return;
   }
 
@@ -414,6 +560,8 @@ async function submitVideo(inputText) {
       return;
     }
     urlInput.value = "";
+    currentTask = data;
+    renderVideoCard(data);
     listenTask(data.id);
     loadHistory();
   } catch {
@@ -422,9 +570,92 @@ async function submitVideo(inputText) {
   }
 }
 
+async function resolveVideoOnly(inputText) {
+  formError.textContent = "";
+  const input = (inputText || "").trim();
+  if (!input) {
+    formError.textContent = "请输入视频链接或分享口令";
+    return;
+  }
+  videoOnlyBtn.disabled = true;
+  try {
+    const res = await fetch("/api/video/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        input,
+        quality: videoQualitySelect.value || defaultVideoQuality,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      formError.textContent = data.detail || "解析视频链接失败";
+      return;
+    }
+    urlInput.value = "";
+    progressCard.classList.add("hidden");
+    renderTask(data);
+    loadHistory();
+  } catch {
+    formError.textContent = "网络请求失败";
+  } finally {
+    videoOnlyBtn.disabled = false;
+  }
+}
+
 submitForm.onsubmit = (e) => {
   e.preventDefault();
   submitVideo(urlInput.value);
+};
+
+videoOnlyBtn.onclick = () => {
+  resolveVideoOnly(urlInput.value);
+};
+
+loadVideoBtn.onclick = () => {
+  prepareAndLoadVideo(true);
+};
+
+downloadVideoBtn.onclick = async () => {
+  if (!currentTask || videoLoading) return;
+  const data = await prepareAndLoadVideo(false);
+  if (!data?.download_url) return;
+  const a = document.createElement("a");
+  a.href = data.download_url;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+};
+
+videoQualitySelect.onchange = () => {
+  if (videoExpanded && currentTask) {
+    prepareAndLoadVideo(true);
+  }
+};
+
+transcribeFromVideoBtn.onclick = async () => {
+  if (!currentTask) return;
+  transcribeFromVideoBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/tasks/${currentTask.id}/transcribe`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ style: selectedStyle }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      videoError.textContent = data.detail || "启动文字转录失败";
+      return;
+    }
+    transcribeFromVideoBtn.classList.add("hidden");
+    listenTask(data.id);
+    loadHistory();
+  } catch {
+    videoError.textContent = "网络请求失败";
+  } finally {
+    transcribeFromVideoBtn.disabled = false;
+  }
 };
 
 pasteBtn.onclick = async () => {

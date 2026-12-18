@@ -35,10 +35,16 @@ class Settings(BaseSettings):
     export_dir: str = ""
     auto_export: bool = False
     access_password: str = ""
+    video_cache_max_mb: int = 2048
+    default_video_quality: str = "720p"
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "video2md.db"
+
+    @property
+    def video_dir(self) -> Path:
+        return self.data_dir / "videos"
 
     @property
     def proxy_url(self) -> str | None:
@@ -47,6 +53,7 @@ class Settings(BaseSettings):
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.temp_dir.mkdir(parents=True, exist_ok=True)
+        self.video_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

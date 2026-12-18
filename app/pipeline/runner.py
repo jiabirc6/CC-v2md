@@ -8,6 +8,11 @@ from typing import AsyncGenerator, Callable
 from app.config import Settings
 from app.extractor import get_extractor
 from app.extractor.base import MediaInfo
+from app.extractor.video_fetcher import (
+    build_video_cache_path,
+    normalize_quality,
+    prune_video_cache,
+)
 from app.storage.db import TaskStore
 from app.storage.exporter import export_markdown_to_dir
 from app.summarizer.llm_client import LLMClient
@@ -66,13 +71,36 @@ class PipelineRunner:
             self._emit(task_id, "extracting", "正在解析视频链接与媒体信息...")
             extractor = self.extractor_factory(task["platform"], self.settings)
             media = await extractor.extract(task["url"], task["platform"], work_dir)
-            self.store.update_task(
-                task_id,
-                title=media.title,
-                author=media.author,
-                duration=media.duration,
-                url=media.url,
-            )
+            update_fields: dict = {
+                "title": media.title,
+                "author": media.author,
+                "duration": media.duration,
+                "url": media.url,
+            }
+            if (
+                task["platform"] == "douyin"
+                and media.audio_path
+                and media.audio_path.is_file()
+                and media.audio_path.suffix.lower() == ".mp4"
+            ):
+                default_q = normalize_quality(self.settings.default_video_quality)
+                cache_path = build_video_cache_path(
+                    self.settings.video_dir, task_id, default_q
+                )
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(media.audio_path, cache_path)
+                    prune_video_cache(
+                        self.settings.video_dir,
+                        self.settings.video_cache_max_mb,
+                        keep={cache_path},
+                    )
+                    update_fields["video_path"] = cache_path.name
+                    update_fields["video_quality"] = default_q
+                    update_fields["video_size"] = cache_path.stat().st_size
+                except OSError:
+                    pass
+            self.store.update_task(task_id, **update_fields)
 
             if media.subtitles_text:
                 transcript = media.subtitles_text

@@ -86,9 +86,14 @@
             <button type="button" data-style="polish" class="style-pill">✨ 逐字稿精校</button>
             <button type="button" data-style="transcript_only" class="style-pill">📄 仅逐字稿</button>
           </div>
-          <button type="submit" id="submitBtn" class="ink-btn-primary px-5 py-2 text-sm font-medium">
-            开始转换
-          </button>
+          <div class="flex items-center gap-2">
+            <button type="button" id="videoOnlyBtn" class="btn-secondary px-3.5 py-2 text-xs font-medium" title="仅预览或导出视频（当前支持抖音 / X）">
+              🎬 仅获取视频
+            </button>
+            <button type="submit" id="submitBtn" class="ink-btn-primary px-5 py-2 text-sm font-medium">
+              开始转换
+            </button>
+          </div>
         </div>
         <span id="formError" class="text-xs empty:hidden" style="color: var(--marker);"></span>
       </form>
@@ -107,6 +112,32 @@
         </div>
         <div class="h-1.5 w-full rounded-full overflow-hidden" style="background: var(--secondary);">
           <div id="progressBar" class="h-full transition-all duration-300" style="width: 15%; background: var(--marker);"></div>
+        </div>
+      </div>
+
+      <!-- Compact Video Preview Card (Douyin / X) -->
+      <div id="videoPreviewCard" data-ink-dim class="hidden ink-card p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1 flex items-center gap-2.5">
+            <span id="videoPlatformBadge" class="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"></span>
+            <div class="min-w-0 flex-1">
+              <div id="videoCardTitle" class="text-xs font-semibold truncate font-serif-ink"></div>
+              <div id="videoCardMeta" class="text-[11px] mt-0.5 truncate" style="color: var(--muted-fg);"></div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <select id="videoQualitySelect" class="ink-input text-xs px-2 py-1.5" title="选择视频画质">
+              <option value="720p">720p</option>
+              <option value="1080p">1080p</option>
+            </select>
+            <button type="button" id="loadVideoBtn" class="btn-secondary">▶ 加载视频</button>
+            <button type="button" id="downloadVideoBtn" class="btn-secondary">⬇️ 导出 MP4</button>
+            <button type="button" id="transcribeFromVideoBtn" class="hidden ink-btn-primary px-3 py-1.5 text-xs">📝 转文字笔记</button>
+          </div>
+        </div>
+        <span id="videoError" class="text-xs empty:hidden" style="color: var(--marker);"></span>
+        <div id="videoPlayerWrap" class="hidden video-player-wrap">
+          <video id="videoPlayer" controls playsinline preload="metadata" class="video-player-el"></video>
         </div>
       </div>
 
