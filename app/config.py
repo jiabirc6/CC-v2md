@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     auto_export: bool = False
     access_password: str = ""
     video_cache_max_mb: int = 2048
+    video_cache_ttl_days: int = 15
     default_video_quality: str = "720p"
 
     @property

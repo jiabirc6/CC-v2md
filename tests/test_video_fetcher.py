@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import time
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -107,6 +108,25 @@ def test_prune_video_cache_removes_oldest_and_keeps_active(tmp_path: Path):
     assert new_file.exists()
 
 
+def test_prune_video_cache_removes_expired_files_by_ttl(tmp_path: Path):
+    video_dir = tmp_path / "videos"
+    video_dir.mkdir()
+    expired_file = video_dir / "old_720p.mp4"
+    fresh_file = video_dir / "fresh_720p.mp4"
+
+    expired_file.write_bytes(b"old")
+    fresh_file.write_bytes(b"new")
+
+    now = time.time()
+    os.utime(expired_file, (now - 16 * 86400, now - 16 * 86400))
+    os.utime(fresh_file, (now - 2 * 86400, now - 2 * 86400))
+
+    removed = prune_video_cache(video_dir, max_mb=2048, max_age_days=15)
+    assert expired_file in removed
+    assert not expired_file.exists()
+    assert fresh_file.exists()
+
+
 def test_video_resolve_prepare_stream_download_and_delete(tmp_path: Path):
     settings = Settings(
         _env_file=None,
@@ -125,6 +145,7 @@ def test_video_resolve_prepare_stream_download_and_delete(tmp_path: Path):
     assert health["video_platforms"] == ["douyin", "x"]
     assert health["default_video_quality"] == "720p"
     assert health["video_cache_max_mb"] == 2048
+    assert health["video_cache_ttl_days"] == 15
 
     # Reject unsupported platforms (YouTube / Bilibili)
     bad_yt = client.post("/api/video/resolve", json={"input": "https://youtu.be/abc"})

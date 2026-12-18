@@ -94,6 +94,7 @@ class PipelineRunner:
                         self.settings.video_dir,
                         self.settings.video_cache_max_mb,
                         keep={cache_path},
+                        max_age_days=self.settings.video_cache_ttl_days,
                     )
                     update_fields["video_path"] = cache_path.name
                     update_fields["video_quality"] = default_q

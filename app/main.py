@@ -16,6 +16,7 @@ from app.extractor.video_fetcher import (
     VideoFetcher,
     delete_task_videos,
     normalize_quality,
+    prune_video_cache,
 )
 from app.pipeline.runner import PipelineRunner
 from app.storage.db import TaskStore
@@ -73,7 +74,35 @@ def create_app(
     async def lifespan(app: FastAPI):
         if not check_ffmpeg():
             print("[WARN] 未检测到 ffmpeg，音频类视频转写将不可用，请安装 ffmpeg 并加入 PATH")
-        yield
+        prune_video_cache(
+            cfg.video_dir,
+            cfg.video_cache_max_mb,
+            max_age_days=cfg.video_cache_ttl_days,
+        )
+
+        async def _periodic_video_cleanup() -> None:
+            while True:
+                await asyncio.sleep(6 * 3600)
+                prune_video_cache(
+                    cfg.video_dir,
+                    cfg.video_cache_max_mb,
+                    max_age_days=cfg.video_cache_ttl_days,
+                )
+
+        cleanup_task = (
+            asyncio.create_task(_periodic_video_cleanup())
+            if start_background_tasks
+            else None
+        )
+        try:
+            yield
+        finally:
+            if cleanup_task:
+                cleanup_task.cancel()
+                try:
+                    await cleanup_task
+                except asyncio.CancelledError:
+                    pass
 
     app = FastAPI(title="cc-v2md", lifespan=lifespan)
 
@@ -99,6 +128,7 @@ def create_app(
             "video_platforms": sorted(VIDEO_SUPPORTED_PLATFORMS),
             "default_video_quality": normalize_quality(cfg.default_video_quality),
             "video_cache_max_mb": cfg.video_cache_max_mb,
+            "video_cache_ttl_days": cfg.video_cache_ttl_days,
         }
 
     @app.post("/api/auth")

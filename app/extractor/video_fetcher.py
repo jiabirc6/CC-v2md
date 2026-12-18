@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import shutil
+import time
 from typing import Any
 import uuid
 import httpx
@@ -45,19 +46,39 @@ def build_video_cache_path(video_dir: Path, task_id: str, quality: str) -> Path:
 
 
 def prune_video_cache(
-    video_dir: Path, max_mb: int, keep: set[Path] | None = None
+    video_dir: Path,
+    max_mb: int,
+    keep: set[Path] | None = None,
+    max_age_days: int = 0,
 ) -> list[Path]:
-    """Delete oldest cached .mp4 files until total size is within max_mb."""
-    if max_mb <= 0 or not video_dir.is_dir():
+    """Delete expired (>max_age_days) and oldest cached .mp4 files until within max_mb."""
+    if not video_dir.is_dir():
         return []
-    limit_bytes = max_mb * 1024 * 1024
     keep_resolved = {p.resolve() for p in (keep or set())}
     files = [p for p in video_dir.glob("*.mp4") if p.is_file()]
     files.sort(key=lambda p: p.stat().st_mtime)
 
-    total_size = sum(p.stat().st_size for p in files)
     removed: list[Path] = []
+    remaining: list[Path] = []
+    now = time.time()
+    cutoff = now - max_age_days * 86400 if max_age_days > 0 else None
+
     for path in files:
+        if cutoff is not None and path.resolve() not in keep_resolved and path.stat().st_mtime < cutoff:
+            try:
+                path.unlink()
+                removed.append(path)
+                continue
+            except OSError:
+                pass
+        remaining.append(path)
+
+    if max_mb <= 0:
+        return removed
+
+    limit_bytes = max_mb * 1024 * 1024
+    total_size = sum(p.stat().st_size for p in remaining)
+    for path in remaining:
         if total_size <= limit_bytes:
             break
         if path.resolve() in keep_resolved:
@@ -218,6 +239,7 @@ class VideoFetcher:
                 self.settings.video_dir,
                 self.settings.video_cache_max_mb,
                 keep={target_path},
+                max_age_days=self.settings.video_cache_ttl_days,
             )
             return result
 
