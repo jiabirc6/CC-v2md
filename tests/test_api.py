@@ -79,3 +79,25 @@ def test_create_task_accepts_style(tmp_path: Path):
     )
     assert resp.status_code == 201
     assert resp.json()["style"] == "ai_feed"
+
+
+def test_seo_robots_and_sitemap(tmp_path: Path):
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        temp_dir=tmp_path / "tmp",
+        admin_username="admin",
+        admin_password="secret-password",
+    )
+    app = create_app(settings=settings, start_background_tasks=False)
+    client = TestClient(app)
+
+    robots = client.get("/robots.txt")
+    assert robots.status_code == 200
+    assert "text/plain" in robots.headers["content-type"]
+    assert "Sitemap: https://md.cc0001.com/sitemap.xml" in robots.text
+
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200
+    assert "application/xml" in sitemap.headers["content-type"]
+    assert "<loc>https://md.cc0001.com/</loc>" in sitemap.text

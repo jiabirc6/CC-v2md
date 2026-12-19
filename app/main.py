@@ -903,6 +903,38 @@ def create_app(
                 headers={"Cache-Control": "public, max-age=86400"},
             )
 
+        @app.get("/robots.txt")
+        async def robots_txt():
+            content = (
+                "User-agent: *\n"
+                "Allow: /\n"
+                "Disallow: /api/\n"
+                "Sitemap: https://md.cc0001.com/sitemap.xml\n"
+            )
+            return Response(
+                content=content,
+                media_type="text/plain; charset=utf-8",
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+
+        @app.get("/sitemap.xml")
+        async def sitemap_xml():
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                "  <url>\n"
+                "    <loc>https://md.cc0001.com/</loc>\n"
+                "    <changefreq>weekly</changefreq>\n"
+                "    <priority>1.0</priority>\n"
+                "  </url>\n"
+                "</urlset>\n"
+            )
+            return Response(
+                content=xml,
+                media_type="application/xml; charset=utf-8",
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+
     return app
 
 
