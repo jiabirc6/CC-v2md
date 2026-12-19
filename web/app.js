@@ -14,6 +14,9 @@ const authForm = document.getElementById("authForm");
 const authUsernameInput = document.getElementById("authUsernameInput");
 const authPasswordInput = document.getElementById("authPasswordInput");
 const authInviteInput = document.getElementById("authInviteInput");
+const authCaptchaRow = document.getElementById("authCaptchaRow");
+const authCaptchaInput = document.getElementById("authCaptchaInput");
+const authCaptchaImg = document.getElementById("authCaptchaImg");
 const authSubmitBtn = document.getElementById("authSubmitBtn");
 const authError = document.getElementById("authError");
 const mainWorkspace = document.getElementById("mainWorkspace");
@@ -128,6 +131,7 @@ let inviteRequired = true;
 let selectedProviderMode = "gemini";
 let pendingClearLlmKey = false;
 let pendingClearAsrKey = false;
+let currentCaptchaId = "";
 
 const STAGE_WIDTH = {
   pending: "15%",
@@ -286,6 +290,21 @@ function updateStepIndicators(status, message) {
   });
 }
 
+async function loadCaptcha() {
+  try {
+    const res = await fetch(`/api/auth/captcha?t=${Date.now()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    currentCaptchaId = data.captcha_id || "";
+    authCaptchaImg.innerHTML = data.svg || "";
+    authCaptchaInput.value = "";
+  } catch {
+    // ignore transient network error
+  }
+}
+
+authCaptchaImg.onclick = loadCaptcha;
+
 function setAuthMode(mode) {
   authMode = mode;
   authError.textContent = "";
@@ -294,14 +313,27 @@ function setAuthMode(mode) {
   authTabRegister.classList.toggle("active", isReg);
   authSubmitBtn.textContent = isReg ? (needsBootstrap ? "创建管理员并进入" : "注册并进入") : "登录进入";
   authPasswordInput.setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+  authPasswordInput.setAttribute(
+    "placeholder",
+    isReg ? "密码（至少 8 位，含大小写字母）" : "密码"
+  );
   bootstrapNotice.classList.toggle("hidden", !(isReg && needsBootstrap));
   authInviteInput.classList.toggle("hidden", !(isReg && inviteRequired));
+  authCaptchaRow.classList.toggle("hidden", !isReg);
+  if (isReg) {
+    loadCaptcha();
+  }
   if (isReg && needsBootstrap) {
     authTitle.textContent = "初始化管理员账号";
     authSubtitle.textContent = "系统尚无用户，首次注册自动成为管理员";
+  } else if (isReg) {
+    authTitle.textContent = "欢迎使用 cc-v2md";
+    authSubtitle.textContent = inviteRequired
+      ? "使用邀请码创建你的专属账号"
+      : "自由注册已开启，创建你的专属账号";
   } else {
     authTitle.textContent = "欢迎使用 cc-v2md";
-    authSubtitle.textContent = isReg ? "使用邀请码创建你的专属账号" : "登录后管理专属转录记录与个人 API Key";
+    authSubtitle.textContent = "登录后管理专属转录记录与个人 API Key";
   }
 }
 
@@ -782,8 +814,26 @@ authForm.onsubmit = async (e) => {
   const password = authPasswordInput.value;
   const invite_code = authInviteInput.value.trim();
   const isReg = authMode === "register";
+  if (isReg) {
+    if (password.length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password)) {
+      authError.textContent = "密码须至少 8 位，且同时包含大写字母和小写字母";
+      return;
+    }
+    if (!authCaptchaInput.value.trim()) {
+      authError.textContent = "请输入图形验证码";
+      return;
+    }
+  }
   const endpoint = isReg ? "/api/auth/register" : "/api/auth/login";
-  const payload = isReg ? { username, password, invite_code } : { username, password };
+  const payload = isReg
+    ? {
+        username,
+        password,
+        invite_code,
+        captcha_id: currentCaptchaId,
+        captcha_code: authCaptchaInput.value.trim(),
+      }
+    : { username, password };
 
   authSubmitBtn.disabled = true;
   try {
@@ -795,10 +845,12 @@ authForm.onsubmit = async (e) => {
     const data = await res.json();
     if (!res.ok) {
       authError.textContent = data.detail || (isReg ? "注册失败" : "登录失败");
+      if (isReg) loadCaptcha();
       return;
     }
     authPasswordInput.value = "";
     authInviteInput.value = "";
+    authCaptchaInput.value = "";
     await checkHealth();
     await loadHistory();
     checkUrlQueryParam();

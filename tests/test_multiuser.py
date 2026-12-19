@@ -1,11 +1,14 @@
+import hashlib
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.security import (
+    CaptchaStore,
     SecretBox,
     hash_password,
     mask_api_key,
+    validate_password_strength,
     validate_public_base_url,
     verify_password,
 )
@@ -15,12 +18,39 @@ from app.pipeline.runner import resolve_effective_settings
 from app.storage.db import TaskStore
 
 
+def _issue_captcha(app) -> tuple[str, str]:
+    cid, code, svg = app.state.captcha_store.create()
+    assert "<svg" in svg
+    return cid, code
+
+
 def test_password_hash_and_verify():
     hashed = hash_password("my-strong-pw")
     assert hashed.startswith("scrypt$")
     assert verify_password("my-strong-pw", hashed) is True
     assert verify_password("wrong-pw", hashed) is False
     assert verify_password("", hashed) is False
+
+
+def test_password_strength_rules():
+    validate_password_strength("Abcdef12")
+    validate_password_strength("StrongPass!")
+    for weak in ("shortA1", "alllowercase1", "ALLUPPERCASE1", "12345678"):
+        with pytest.raises(ValueError):
+            validate_password_strength(weak)
+
+
+def test_captcha_store_single_use_and_svg():
+    cs = CaptchaStore()
+    cid, code, svg = cs.create()
+    assert "<svg" in svg and len(code) == 4
+    assert cs.verify_and_consume(cid, "WRONG") is False
+    # Consumed after wrong attempt
+    assert cs.verify_and_consume(cid, code) is False
+
+    cid2, code2, _ = cs.create()
+    assert cs.verify_and_consume(cid2, code2.lower()) is True
+    assert cs.verify_and_consume(cid2, code2) is False
 
 
 def test_secret_box_roundtrip_and_tamper():
@@ -77,18 +107,65 @@ def test_multiuser_invite_byok_isolation_and_admin(tmp_path: Path):
     admin_tasks = admin_client.get("/api/tasks").json()
     assert [t["id"] for t in admin_tasks] == [legacy_id]
 
-    # Wrong invite code rejected
+    # Public captcha endpoint returns SVG
+    cap_resp = admin_client.get("/api/auth/captcha")
+    assert cap_resp.status_code == 200
+    assert "<svg" in cap_resp.json()["svg"]
+
     alice_client = TestClient(app)
+    # Weak password rejected
+    cid, code = _issue_captcha(app)
+    weak_reg = alice_client.post(
+        "/api/auth/register",
+        json={
+            "username": "alice",
+            "password": "lowercaseonly",
+            "invite_code": "JOIN2026",
+            "captcha_id": cid,
+            "captcha_code": code,
+        },
+    )
+    assert weak_reg.status_code == 400
+
+    # Wrong captcha rejected
+    cid, _ = _issue_captcha(app)
+    bad_cap = alice_client.post(
+        "/api/auth/register",
+        json={
+            "username": "alice",
+            "password": "AlicePassword1",
+            "invite_code": "JOIN2026",
+            "captcha_id": cid,
+            "captcha_code": "0000",
+        },
+    )
+    assert bad_cap.status_code == 400
+
+    # Wrong invite code rejected
+    cid, code = _issue_captcha(app)
     bad_reg = alice_client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "alice-password", "invite_code": "WRONG"},
+        json={
+            "username": "alice",
+            "password": "AlicePassword1",
+            "invite_code": "WRONG",
+            "captcha_id": cid,
+            "captcha_code": code,
+        },
     )
     assert bad_reg.status_code == 403
 
-    # Valid invite code registers normal user
+    # Valid invite code + strong password + valid captcha registers normal user
+    cid, code = _issue_captcha(app)
     ok_reg = alice_client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "alice-password", "invite_code": "JOIN2026"},
+        json={
+            "username": "alice",
+            "password": "AlicePassword1",
+            "invite_code": "JOIN2026",
+            "captcha_id": cid,
+            "captcha_code": code,
+        },
     )
     assert ok_reg.status_code == 201
     assert ok_reg.json()["user"]["role"] == "user"
@@ -133,7 +210,6 @@ def test_multiuser_invite_byok_isolation_and_admin(tmp_path: Path):
     # Effective settings strictly uses Alice's own key, never admin's
     alice_user = store.get_user_by_username("alice")
     alice_raw = store.get_user_settings(alice_user["id"])
-    import hashlib
     box = SecretBox(hashlib.sha256(b"unit-test-master-secret").digest())
     eff = resolve_effective_settings(settings, alice_user, alice_raw, box)
     assert eff.llm_api_key == "AIzaAliceSecretKey9999"
@@ -194,10 +270,17 @@ def test_admin_registration_mode_toggle_and_invite_codes(tmp_path: Path):
 
     # Bob registers with generated code -> succeeds
     bob_client = TestClient(app)
+    cid, cap = _issue_captcha(app)
     assert (
         bob_client.post(
             "/api/auth/register",
-            json={"username": "bob", "password": "bob-password", "invite_code": code},
+            json={
+                "username": "bob",
+                "password": "BobPassword1",
+                "invite_code": code,
+                "captcha_id": cid,
+                "captcha_code": cap,
+            },
         ).status_code
         == 201
     )
@@ -207,10 +290,17 @@ def test_admin_registration_mode_toggle_and_invite_codes(tmp_path: Path):
 
     # Reusing single-use code fails
     reuse_client = TestClient(app)
+    cid, cap = _issue_captcha(app)
     assert (
         reuse_client.post(
             "/api/auth/register",
-            json={"username": "eve", "password": "eve-password", "invite_code": code},
+            json={
+                "username": "eve",
+                "password": "EvePassword1",
+                "invite_code": code,
+                "captcha_id": cid,
+                "captcha_code": cap,
+            },
         ).status_code
         == 403
     )
@@ -227,10 +317,16 @@ def test_admin_registration_mode_toggle_and_invite_codes(tmp_path: Path):
     assert health_open["invite_required"] is False
 
     charlie_client = TestClient(app)
+    cid, cap = _issue_captcha(app)
     assert (
         charlie_client.post(
             "/api/auth/register",
-            json={"username": "charlie", "password": "charlie-password"},
+            json={
+                "username": "charlie",
+                "password": "CharliePassword1",
+                "captcha_id": cid,
+                "captcha_code": cap,
+            },
         ).status_code
         == 201
     )
@@ -240,11 +336,17 @@ def test_admin_registration_mode_toggle_and_invite_codes(tmp_path: Path):
         admin_client.put("/api/admin/registration", json={"mode": "invite"}).status_code
         == 200
     )
+    cid, cap = _issue_captcha(app)
     assert (
         TestClient(app)
         .post(
             "/api/auth/register",
-            json={"username": "dave", "password": "dave-password"},
+            json={
+                "username": "dave",
+                "password": "DavePassword1",
+                "captcha_id": cid,
+                "captcha_code": cap,
+            },
         )
         .status_code
         == 403

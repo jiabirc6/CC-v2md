@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.auth.security import (
+    CaptchaStore,
     SecretBox,
     hash_password,
     hash_session_token,
@@ -19,6 +20,7 @@ from app.auth.security import (
     mask_api_key,
     new_session_token,
     parse_invite_codes,
+    validate_password_strength,
     validate_public_base_url,
     verify_password,
 )
@@ -63,6 +65,8 @@ class RegisterRequest(BaseModel):
     username: str
     password: str
     invite_code: str = ""
+    captcha_id: str = ""
+    captcha_code: str = ""
 
 
 class LoginRequest(BaseModel):
@@ -174,6 +178,8 @@ def create_app(
     runner = PipelineRunner(cfg, store, secret_box=secret_box)
     fetcher = video_fetcher or VideoFetcher(cfg)
     invite_codes = parse_invite_codes(cfg.invite_code)
+    captcha_store = CaptchaStore()
+    app_state_captcha = captcha_store
 
     # Bootstrap initial admin account from .env if no users exist yet
     initial_admin_pw = cfg.admin_password or cfg.access_password
@@ -220,6 +226,7 @@ def create_app(
                     pass
 
     app = FastAPI(title="cc-v2md", lifespan=lifespan)
+    app.state.captcha_store = app_state_captcha
 
     def _get_optional_user(request: Request) -> dict | None:
         raw_token = request.cookies.get(SESSION_COOKIE_NAME) or ""
@@ -306,9 +313,27 @@ def create_app(
 
     # --- Auth APIs ---
 
+    @app.get("/api/auth/captcha")
+    async def get_captcha(response: Response):
+        cid, _code, svg = captcha_store.create()
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+        return {"captcha_id": cid, "svg": svg}
+
     @app.post("/api/auth/register", status_code=201)
     async def register(req: RegisterRequest, response: Response):
-        username, password = _validate_username_password(req.username, req.password)
+        clean_name = (req.username or "").strip()
+        if not USERNAME_RE.match(clean_name):
+            raise HTTPException(
+                status_code=400,
+                detail="用户名需为 2-32 位字母、数字、中文、下划线或连字符",
+            )
+        try:
+            validate_password_strength(req.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not captcha_store.verify_and_consume(req.captcha_id, req.captcha_code):
+            raise HTTPException(status_code=400, detail="验证码错误或已过期，请刷新重试")
+        username, password = clean_name, req.password
         is_first_user = store.count_users() == 0
         reg_mode = _registration_mode()
         submitted_code = (req.invite_code or "").strip()

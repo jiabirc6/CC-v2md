@@ -3,8 +3,10 @@ import hashlib
 import hmac
 import ipaddress
 from pathlib import Path
+import re
 import secrets
 import socket
+import time
 from urllib.parse import urlparse
 
 
@@ -170,3 +172,96 @@ def validate_public_base_url(url: str) -> str:
 
 def parse_invite_codes(raw: str) -> frozenset[str]:
     return frozenset(code.strip() for code in (raw or "").split(",") if code.strip())
+
+
+def validate_password_strength(password: str) -> None:
+    """Require >= 8 chars with both uppercase and lowercase ASCII letters."""
+    pw = password or ""
+    if len(pw) < 8:
+        raise ValueError("密码长度至少 8 位")
+    if not re.search(r"[A-Z]", pw) or not re.search(r"[a-z]", pw):
+        raise ValueError("密码必须同时包含大写字母和小写字母")
+
+
+class CaptchaStore:
+    """In-memory single-use SVG captcha store with TTL."""
+
+    _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    _COLORS = ("#b5382a", "#3d6478", "#4a6b4e", "#5b4a3a", "#8c2f24")
+
+    def __init__(self, ttl_seconds: int = 300, max_items: int = 500) -> None:
+        self.ttl_seconds = ttl_seconds
+        self.max_items = max_items
+        self._items: dict[str, tuple[str, float]] = {}
+
+    def _prune(self, now: float) -> None:
+        expired = [k for k, (_, exp) in self._items.items() if exp < now]
+        for k in expired:
+            self._items.pop(k, None)
+        if len(self._items) > self.max_items:
+            oldest = sorted(self._items.items(), key=lambda kv: kv[1][1])[
+                : len(self._items) - self.max_items
+            ]
+            for k, _ in oldest:
+                self._items.pop(k, None)
+
+    def create(self) -> tuple[str, str, str]:
+        """Return (captcha_id, code, svg_markup)."""
+        now = time.time()
+        self._prune(now)
+        captcha_id = secrets.token_urlsafe(12)
+        code = "".join(secrets.choice(self._ALPHABET) for _ in range(4))
+        self._items[captcha_id] = (code, now + self.ttl_seconds)
+        return captcha_id, code, self._render_svg(code)
+
+    def verify_and_consume(self, captcha_id: str, user_code: str) -> bool:
+        cid = (captcha_id or "").strip()
+        guess = (user_code or "").strip().upper()
+        if not cid or not guess:
+            return False
+        now = time.time()
+        self._prune(now)
+        entry = self._items.pop(cid, None)
+        if not entry:
+            return False
+        expected, exp = entry
+        if exp < now:
+            return False
+        return hmac.compare_digest(guess, expected)
+
+    def _render_svg(self, code: str) -> str:
+        lines = []
+        for _ in range(4):
+            x1 = secrets.randbelow(110)
+            y1 = secrets.randbelow(38)
+            x2 = secrets.randbelow(110)
+            y2 = secrets.randbelow(38)
+            lines.append(
+                f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
+                f'stroke="#b5382a" stroke-opacity="0.24" stroke-width="1.2"/>'
+            )
+        dots = []
+        for _ in range(14):
+            cx = secrets.randbelow(106) + 2
+            cy = secrets.randbelow(34) + 2
+            dots.append(
+                f'<circle cx="{cx}" cy="{cy}" r="1" fill="#635e54" opacity="0.32"/>'
+            )
+        chars = []
+        for idx, ch in enumerate(code):
+            x = 16 + idx * 23 + secrets.randbelow(4) - 2
+            y = 26 + secrets.randbelow(5) - 2
+            rot = secrets.randbelow(28) - 14
+            color = self._COLORS[secrets.randbelow(len(self._COLORS))]
+            chars.append(
+                f'<text x="{x}" y="{y}" fill="{color}" '
+                f'font-family="ui-monospace,Consolas,monospace" '
+                f'font-size="22" font-weight="700" '
+                f'transform="rotate({rot} {x} {y})">{ch}</text>'
+            )
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="110" height="38" viewBox="0 0 110 38">'
+            '<rect width="110" height="38" rx="6" fill="#f2ece0"/>'
+            f'{"".join(lines)}{"".join(dots)}{"".join(chars)}'
+            "</svg>"
+        )
