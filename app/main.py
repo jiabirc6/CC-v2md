@@ -748,6 +748,14 @@ def create_app(
                 headers={"Cache-Control": "no-store, must-revalidate"},
             )
 
+        @app.get("/favicon.ico")
+        async def favicon():
+            return FileResponse(
+                WEB_DIR / "favicon.svg",
+                media_type="image/svg+xml",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+
     return app
 
 

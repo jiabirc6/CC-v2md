@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="petal" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#e06655"/>
+      <stop offset="65%" stop-color="#b5382a"/>
+      <stop offset="100%" stop-color="#8f261b"/>
+    </radialGradient>
+  </defs>
+  <!-- Xuan paper rounded seal base -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#fbf8f1" stroke="#b5382a" stroke-width="2.5"/>
+  <!-- Delicate ink plum branch -->
+  <path d="M10 54 C 19 46, 26 40, 34 33" fill="none" stroke="#3a332c" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M21 44 C 20 39, 17 36, 14 34" fill="none" stroke="#3a332c" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Tiny plum bud -->
+  <circle cx="13.5" cy="32.5" r="3.2" fill="#c84b3b"/>
+  <!-- 5-petal plum blossom centered slightly upper-right -->
+  <g transform="translate(35,30)">
+    <circle cx="0" cy="-12.5" r="9.2" fill="url(#petal)"/>
+    <circle cx="11.9" cy="-3.9" r="9.2" fill="url(#petal)"/>
+    <circle cx="7.3" cy="10.1" r="9.2" fill="url(#petal)"/>
+    <circle cx="-7.3" cy="10.1" r="9.2" fill="url(#petal)"/>
+    <circle cx="-11.9" cy="-3.9" r="9.2" fill="url(#petal)"/>
+    <!-- Inner soft highlight & center -->
+    <circle cx="0" cy="0" r="6.2" fill="#fbf8f1" opacity="0.22"/>
+    <circle cx="0" cy="0" r="3.1" fill="#f3d27a"/>
+    <!-- Stamens -->
+    <g stroke="#f6e7be" stroke-width="1.2" stroke-linecap="round">
+      <line x1="0" y1="-3" x2="0" y2="-7.5"/>
+      <line x1="2.8" y1="-1" x2="6.8" y2="-2.4"/>
+      <line x1="1.8" y1="2.4" x2="4.2" y2="5.8"/>
+      <line x1="-1.8" y1="2.4" x2="-4.2" y2="5.8"/>
+      <line x1="-2.8" y1="-1" x2="-6.8" y2="-2.4"/>
+    </g>
+    <g fill="#f6e7be">
+      <circle cx="0" cy="-8.2" r="1.2"/>
+      <circle cx="7.5" cy="-2.7" r="1.2"/>
+      <circle cx="4.7" cy="6.4" r="1.2"/>
+      <circle cx="-4.7" cy="6.4" r="1.2"/>
+      <circle cx="-7.5" cy="-2.7" r="1.2"/>
+    </g>
+  </g>
+</svg>
