@@ -93,6 +93,7 @@ def test_multiuser_invite_byok_isolation_and_admin(tmp_path: Path):
         invite_code="JOIN2026",
         llm_api_key="server-admin-secret",
         secret_key="unit-test-master-secret",
+        default_free_quota=0,
     )
     app = create_app(settings=settings, start_background_tasks=False)
 
@@ -355,3 +356,90 @@ def test_admin_registration_mode_toggle_and_invite_codes(tmp_path: Path):
     # Generate and delete an unused invite code
     gen2 = admin_client.post("/api/admin/invites").json()["code"]
     assert admin_client.delete(f"/api/admin/invites/{gen2}").status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_free_trial_quota_and_refund_on_failure(tmp_path: Path):
+    from app.pipeline.runner import PipelineRunner
+
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        temp_dir=tmp_path / "tmp",
+        admin_username="admin",
+        admin_password="admin-password",
+        invite_code="TRIALCODE",
+        llm_api_key="server-trial-key",
+        default_free_quota=3,
+    )
+    app = create_app(settings=settings, start_background_tasks=False)
+    user_client = TestClient(app)
+    cid, cap = _issue_captcha(app)
+    reg = user_client.post(
+        "/api/auth/register",
+        json={
+            "username": "trialuser",
+            "password": "TrialPassword1",
+            "invite_code": "TRIALCODE",
+            "captcha_id": cid,
+            "captcha_code": cap,
+        },
+    )
+    assert reg.status_code == 201
+    assert reg.json()["user"]["free_quota_limit"] == 3
+    assert reg.json()["user"]["free_quota_remaining"] == 3
+
+    # Uses 3 free trial transcriptions without configuring own API key
+    created_ids = []
+    for i in range(3):
+        r = user_client.post(
+            "/api/tasks", json={"input": f"https://v.douyin.com/t{i}/"}
+        )
+        assert r.status_code == 201
+        assert r.json()["used_server_quota"] == 1
+        created_ids.append(r.json()["id"])
+
+    me = user_client.get("/api/auth/me").json()
+    assert me["free_quota_used"] == 3
+    assert me["free_quota_remaining"] == 0
+
+    # 4th transcription blocked until user configures own API key
+    blocked = user_client.post(
+        "/api/tasks", json={"input": "https://v.douyin.com/t4/"}
+    )
+    assert blocked.status_code == 400
+    assert "3 次免费试用额度已用完" in blocked.json()["detail"]
+
+    # Video-only still allowed even after quota exhausted
+    assert (
+        user_client.post(
+            "/api/video/resolve", json={"input": "https://x.com/u/status/999"}
+        ).status_code
+        == 201
+    )
+
+    # Failed trial task refunds 1 quota automatically
+    class FailingExtractor:
+        async def extract(self, url, platform, work_dir):
+            raise RuntimeError("boom")
+
+    store = TaskStore(settings.db_path)
+    runner = PipelineRunner(
+        settings=settings,
+        store=store,
+        extractor_factory=lambda platform, s: FailingExtractor(),
+    )
+    await runner.run_task(created_ids[0])
+    me_after_fail = user_client.get("/api/auth/me").json()
+    assert me_after_fail["free_quota_used"] == 2
+    assert me_after_fail["free_quota_remaining"] == 1
+
+    # Admin sees updated quota stats
+    admin_client = TestClient(app)
+    admin_client.post(
+        "/api/auth/login", json={"username": "admin", "password": "admin-password"}
+    )
+    users = admin_client.get("/api/admin/users").json()
+    trial_row = next(u for u in users if u["username"] == "trialuser")
+    assert trial_row["free_quota_used"] == 2
+    assert trial_row["free_quota_limit"] == 3

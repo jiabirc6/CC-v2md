@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     admin_password: str = ""
     secret_key: str = ""
     session_ttl_days: int = 30
+    default_free_quota: int = 3
     video_cache_max_mb: int = 2048
     video_cache_ttl_days: int = 15
     default_video_quality: str = "720p"

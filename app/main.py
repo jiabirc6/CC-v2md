@@ -122,7 +122,16 @@ class TranscribeRequest(BaseModel):
     style: str = "standard"
 
 
-def _public_user(user: dict, configured: bool = False) -> dict:
+def _public_user(
+    user: dict,
+    configured: bool = False,
+    *,
+    free_quota_limit: int = 3,
+    has_server_default: bool = False,
+) -> dict:
+    used = int(user.get("free_quota_used") or 0)
+    limit = max(int(free_quota_limit), 0)
+    remaining = max(limit - used, 0) if has_server_default else 0
     return {
         "id": user["id"],
         "username": user["username"],
@@ -131,6 +140,10 @@ def _public_user(user: dict, configured: bool = False) -> dict:
         "created_at": user.get("created_at") or "",
         "last_login_at": user.get("last_login_at") or "",
         "configured": configured,
+        "free_quota_used": used,
+        "free_quota_limit": limit,
+        "free_quota_remaining": remaining,
+        "has_server_default": has_server_default,
     }
 
 
@@ -267,6 +280,37 @@ def create_app(
         user_settings = store.get_user_settings(user["id"])
         return has_usable_api_config(cfg, user, user_settings, secret_box)
 
+    def _has_server_default() -> bool:
+        return bool(cfg.llm_api_key or cfg.asr_api_key)
+
+    def _public_user_for(user: dict) -> dict:
+        return _public_user(
+            user,
+            configured=_user_configured(user),
+            free_quota_limit=cfg.default_free_quota,
+            has_server_default=_has_server_default(),
+        )
+
+    def _consume_quota_if_needed(user: dict) -> int:
+        """Return 1 if server free trial quota was consumed, 0 if using user's own config. Raises 400 if exhausted."""
+        if _user_configured(user):
+            return 0
+        if (
+            _has_server_default()
+            and cfg.default_free_quota > 0
+            and store.consume_free_quota(user["id"], cfg.default_free_quota)
+        ):
+            return 1
+        if _has_server_default() and cfg.default_free_quota > 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{cfg.default_free_quota} 次免费试用额度已用完，请先在右上角「模型配置」中填写你自己的 API Key",
+            )
+        raise HTTPException(
+            status_code=400,
+            detail="请先在右上角「模型配置」中填写你自己的 API Key",
+        )
+
     def _validate_username_password(username: str, password: str) -> tuple[str, str]:
         clean = (username or "").strip()
         if not USERNAME_RE.match(clean):
@@ -304,7 +348,7 @@ def create_app(
             "registration_mode": reg_mode,
             "invite_required": invite_required,
             "registration_open": registration_open,
-            "user": _public_user(user, configured=_user_configured(user)) if user else None,
+            "user": _public_user_for(user) if user else None,
             "video_platforms": sorted(VIDEO_SUPPORTED_PLATFORMS),
             "default_video_quality": normalize_quality(cfg.default_video_quality),
             "video_cache_max_mb": cfg.video_cache_max_mb,
@@ -365,7 +409,7 @@ def create_app(
         if is_first_user:
             store.assign_orphan_tasks_to_user(user["id"])
         _issue_session(response, user)
-        return {"ok": True, "user": _public_user(user, configured=_user_configured(user))}
+        return {"ok": True, "user": _public_user_for(user)}
 
     @app.post("/api/auth/login")
     async def login(req: LoginRequest, response: Response):
@@ -375,7 +419,7 @@ def create_app(
         if not user.get("is_active"):
             raise HTTPException(status_code=403, detail="该账号已被停用，请联系管理员")
         _issue_session(response, user)
-        return {"ok": True, "user": _public_user(user, configured=_user_configured(user))}
+        return {"ok": True, "user": _public_user_for(user)}
 
     @app.post("/api/auth/logout")
     async def logout(request: Request, response: Response):
@@ -387,7 +431,7 @@ def create_app(
 
     @app.get("/api/auth/me")
     async def auth_me(user: dict = Depends(require_user)):
-        return _public_user(user, configured=_user_configured(user))
+        return _public_user_for(user)
 
     # --- Per-user Settings APIs ---
 
@@ -543,6 +587,8 @@ def create_app(
                 "role": u["role"],
                 "is_active": bool(u["is_active"]),
                 "task_count": int(u.get("task_count") or 0),
+                "free_quota_used": int(u.get("free_quota_used") or 0),
+                "free_quota_limit": cfg.default_free_quota,
                 "created_at": u.get("created_at") or "",
                 "last_login_at": u.get("last_login_at") or "",
             }
@@ -591,19 +637,20 @@ def create_app(
 
     @app.post("/api/tasks", status_code=201)
     async def create_task(req: CreateTaskRequest, user: dict = Depends(require_user)):
-        if not _user_configured(user):
-            raise HTTPException(
-                status_code=400,
-                detail="请先在右上角「模型配置」中填写你自己的 API Key",
-            )
         try:
             parsed = parse_video_input(req.input)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        used_quota = _consume_quota_if_needed(user)
         style = req.style if req.style in VALID_STYLES else "standard"
         task_id = store.create_task(
-            req.input, parsed.url, parsed.platform, style=style, user_id=user["id"]
+            req.input,
+            parsed.url,
+            parsed.platform,
+            style=style,
+            user_id=user["id"],
+            used_server_quota=used_quota,
         )
         if start_background_tasks:
             asyncio.create_task(runner.run_task(task_id))
@@ -631,15 +678,15 @@ def create_app(
         user: dict = Depends(require_user),
     ):
         _get_owned_task(task_id, user)
-        if not _user_configured(user):
-            raise HTTPException(
-                status_code=400,
-                detail="请先在右上角「模型配置」中填写你自己的 API Key",
-            )
+        used_quota = _consume_quota_if_needed(user)
         style = req.style if (req and req.style in VALID_STYLES) else "standard"
         try:
-            return await runner.resummarize_task(task_id, style=style)
+            return await runner.resummarize_task(
+                task_id, style=style, allow_server_fallback=bool(used_quota)
+            )
         except Exception as exc:
+            if used_quota:
+                store.refund_free_quota(user["id"])
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/tasks/{task_id}/export")
@@ -806,11 +853,7 @@ def create_app(
         user: dict = Depends(require_user),
     ):
         task = _get_owned_task(task_id, user)
-        if not _user_configured(user):
-            raise HTTPException(
-                status_code=400,
-                detail="请先在右上角「模型配置」中填写你自己的 API Key",
-            )
+        used_quota = _consume_quota_if_needed(user)
         style = (
             req.style if (req and req.style in VALID_STYLES) else (task.get("style") or "standard")
         )
@@ -820,6 +863,7 @@ def create_app(
             status="pending",
             stage_message="等待处理",
             error_message="",
+            used_server_quota=used_quota,
         )
         if start_background_tasks:
             asyncio.create_task(runner.run_task(task_id))

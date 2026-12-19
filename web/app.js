@@ -28,6 +28,7 @@ const settingsDot = document.getElementById("settingsDot");
 const openAdminBtn = document.getElementById("openAdminBtn");
 const logoutBtn = document.getElementById("logoutBtn");
 const apiSetupBanner = document.getElementById("apiSetupBanner");
+const apiSetupBannerText = document.getElementById("apiSetupBannerText");
 const bannerConfigBtn = document.getElementById("bannerConfigBtn");
 
 const settingsModal = document.getElementById("settingsModal");
@@ -358,6 +359,33 @@ function syncUserUi() {
   const unconfigured = !currentUser.configured;
   settingsDot.classList.toggle("hidden", !unconfigured);
   apiSetupBanner.classList.toggle("hidden", !unconfigured);
+  if (unconfigured) {
+    const remaining = Number(currentUser.free_quota_remaining || 0);
+    const limit = Number(currentUser.free_quota_limit || 3);
+    const hasTrial = Boolean(currentUser.has_server_default) && remaining > 0;
+    if (hasTrial) {
+      apiSetupBanner.style.borderColor = "color-mix(in srgb, var(--jade) 42%, transparent)";
+      apiSetupBannerText.textContent = `🎁 你当前有 ${remaining} / ${limit} 次免费试用转录额度，无需配置 Key 即可直接体验；配置自己的 API Key 后可无限使用。`;
+      bannerConfigBtn.textContent = "配置 Key";
+    } else {
+      apiSetupBanner.style.borderColor = "color-mix(in srgb, var(--marker) 38%, transparent)";
+      apiSetupBannerText.textContent = currentUser.has_server_default && limit > 0
+        ? `🔑 ${limit} 次免费试用额度已用完，当前仅可使用「仅获取视频」。请配置你自己的 API Key 继续转录。`
+        : "🔑 你尚未配置自己的 API Key，当前仅可使用「仅获取视频」。配置后即可开启文字转录与 AI 总结。";
+      bannerConfigBtn.textContent = "立即配置";
+    }
+  }
+}
+
+async function refreshCurrentUser() {
+  try {
+    const res = await fetch("/api/auth/me");
+    if (!res.ok) return;
+    currentUser = await res.json();
+    syncUserUi();
+  } catch {
+    // ignore transient error
+  }
 }
 
 function setProviderMode(mode) {
@@ -682,7 +710,9 @@ async function loadAdminUsers() {
     const meta = document.createElement("div");
     meta.className = "text-[11px] mt-0.5";
     meta.style.color = "var(--muted-fg)";
-    meta.textContent = `任务数：${u.task_count} · 最近登录：${u.last_login_at ? u.last_login_at.replace("T", " ") : "从未"}`;
+    meta.textContent = u.role === "admin"
+      ? `任务数：${u.task_count} · 最近登录：${u.last_login_at ? u.last_login_at.replace("T", " ") : "从未"}`
+      : `任务数：${u.task_count} · 试用：${u.free_quota_used ?? 0}/${u.free_quota_limit ?? 3} · 最近登录：${u.last_login_at ? u.last_login_at.replace("T", " ") : "从未"}`;
     info.append(nameLine, meta);
 
     const actions = document.createElement("div");
@@ -1119,6 +1149,7 @@ function listenTask(taskId) {
       submitBtn.disabled = false;
       await openTask(taskId);
       await loadHistory();
+      await refreshCurrentUser();
       plumInstance?.breeze(undefined, 0.8);
     }
   };
@@ -1154,6 +1185,7 @@ async function submitVideo(inputText) {
     renderVideoCard(data);
     listenTask(data.id);
     loadHistory();
+    refreshCurrentUser();
   } catch {
     formError.textContent = "网络请求失败";
     submitBtn.disabled = false;
@@ -1241,6 +1273,7 @@ transcribeFromVideoBtn.onclick = async () => {
     transcribeFromVideoBtn.classList.add("hidden");
     listenTask(data.id);
     loadHistory();
+    refreshCurrentUser();
   } catch {
     videoError.textContent = "网络请求失败";
   } finally {
@@ -1304,6 +1337,7 @@ resummarizeBtn.onclick = async () => {
   if (res.ok) {
     renderTask(await res.json());
     loadHistory();
+    refreshCurrentUser();
   }
 };
 

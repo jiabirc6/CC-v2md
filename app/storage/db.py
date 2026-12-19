@@ -20,6 +20,7 @@ ALLOWED_UPDATE_FIELDS = frozenset({
     "video_path",
     "video_quality",
     "video_size",
+    "used_server_quota",
 })
 
 
@@ -44,11 +45,20 @@ class TaskStore:
                     password_hash TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'user',
                     is_active INTEGER NOT NULL DEFAULT 1,
+                    free_quota_used INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     last_login_at TEXT DEFAULT ''
                 )
                 """
             )
+            user_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "free_quota_used" not in user_cols:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN free_quota_used INTEGER NOT NULL DEFAULT 0"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -116,6 +126,7 @@ class TaskStore:
                     video_path TEXT DEFAULT '',
                     video_quality TEXT DEFAULT '',
                     video_size INTEGER,
+                    used_server_quota INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -135,6 +146,10 @@ class TaskStore:
                 conn.execute("ALTER TABLE tasks ADD COLUMN video_quality TEXT DEFAULT ''")
             if "video_size" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN video_size INTEGER")
+            if "used_server_quota" not in cols:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN used_server_quota INTEGER NOT NULL DEFAULT 0"
+                )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_tasks_user_created ON tasks(user_id, created_at DESC)"
             )
@@ -214,7 +229,7 @@ class TaskStore:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT u.id, u.username, u.role, u.is_active, u.created_at, u.last_login_at,
+                SELECT u.id, u.username, u.role, u.is_active, u.free_quota_used, u.created_at, u.last_login_at,
                        COUNT(t.id) AS task_count
                 FROM users u
                 LEFT JOIN tasks t ON t.user_id = u.id
@@ -223,6 +238,33 @@ class TaskStore:
                 """
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def consume_free_quota(self, user_id: str, limit: int) -> bool:
+        if limit <= 0:
+            return False
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE users
+                SET free_quota_used = free_quota_used + 1
+                WHERE id = ? AND free_quota_used < ?
+                """,
+                (user_id, limit),
+            )
+        return cur.rowcount == 1
+
+    def refund_free_quota(self, user_id: str) -> None:
+        if not user_id:
+            return
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE users
+                SET free_quota_used = MAX(0, free_quota_used - 1)
+                WHERE id = ?
+                """,
+                (user_id,),
+            )
 
     def assign_orphan_tasks_to_user(self, user_id: str) -> int:
         with self._connect() as conn:
@@ -442,14 +484,15 @@ class TaskStore:
         status: str = "pending",
         stage_message: str = "等待处理",
         user_id: str = "",
+        used_server_quota: int = 0,
     ) -> str:
         task_id = uuid.uuid4().hex[:12]
         now = datetime.now().isoformat(timespec="seconds")
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO tasks (id, user_id, raw_input, url, platform, style, status, stage_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tasks (id, user_id, raw_input, url, platform, style, status, stage_message, used_server_quota, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task_id,
@@ -460,6 +503,7 @@ class TaskStore:
                     style,
                     status,
                     stage_message,
+                    1 if used_server_quota else 0,
                     now,
                     now,
                 ),

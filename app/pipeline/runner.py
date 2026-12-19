@@ -32,11 +32,15 @@ def resolve_effective_settings(
     user: dict | None,
     user_settings: dict | None,
     secret_box: SecretBox | None,
+    *,
+    allow_server_fallback: bool = False,
 ) -> Settings:
-    """Build a per-user Settings copy. Strictly enforces BYOK for non-admin users."""
+    """Build a per-user Settings copy. Uses server default only for admin opt-in or consumed trial quota."""
     if not user:
         return base_settings
     if user.get("role") == "admin" and user_settings and user_settings.get("use_server_default"):
+        return base_settings
+    if allow_server_fallback:
         return base_settings
 
     raw = user_settings or {}
@@ -102,7 +106,9 @@ class PipelineRunner:
         self.secret_box = secret_box
         self._subscribers: dict[str, list[asyncio.Queue[dict]]] = defaultdict(list)
 
-    def _get_task_settings(self, task: dict) -> Settings:
+    def _get_task_settings(
+        self, task: dict, *, allow_server_fallback: bool | None = None
+    ) -> Settings:
         user_id = (task.get("user_id") or "").strip()
         if not user_id:
             return self.settings
@@ -110,8 +116,17 @@ class PipelineRunner:
         if not user:
             raise RuntimeError("任务所属用户不存在")
         user_settings = self.store.get_user_settings(user_id)
+        use_fallback = (
+            bool(task.get("used_server_quota"))
+            if allow_server_fallback is None
+            else allow_server_fallback
+        )
         return resolve_effective_settings(
-            self.settings, user, user_settings, self.secret_box
+            self.settings,
+            user,
+            user_settings,
+            self.secret_box,
+            allow_server_fallback=use_fallback,
         )
 
     def _emit(self, task_id: str, status: str, message: str, done: bool = False) -> None:
@@ -245,12 +260,24 @@ class PipelineRunner:
 
             self._emit(task_id, final_status, final_msg, done=True)
         except Exception as exc:
-            self.store.update_task(task_id, error_message=str(exc))
+            if task.get("used_server_quota") and (task.get("user_id") or "").strip():
+                self.store.refund_free_quota(task["user_id"])
+                self.store.update_task(
+                    task_id, error_message=str(exc), used_server_quota=0
+                )
+            else:
+                self.store.update_task(task_id, error_message=str(exc))
             self._emit(task_id, "failed", f"处理失败: {exc}", done=True)
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    async def resummarize_task(self, task_id: str, style: str = "standard") -> dict:
+    async def resummarize_task(
+        self,
+        task_id: str,
+        style: str = "standard",
+        *,
+        allow_server_fallback: bool = False,
+    ) -> dict:
         task = self.store.get_task(task_id)
         if not task or not task.get("transcript"):
             raise ValueError("该任务没有可用于整理的逐字稿")
@@ -261,7 +288,9 @@ class PipelineRunner:
             url=task["url"],
             duration=task.get("duration"),
         )
-        eff_settings = self._get_task_settings(task)
+        eff_settings = self._get_task_settings(
+            task, allow_server_fallback=allow_server_fallback
+        )
         llm_client = self._injected_llm_client or LLMClient(eff_settings)
         if style == "transcript_only":
             summary = "> 仅提取纯逐字稿模式，已跳过 AI 总结。"

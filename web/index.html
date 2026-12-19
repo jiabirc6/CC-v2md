@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>cc-v2md — 疏影红梅 · 视频转 AI 笔记</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219e" />
-  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219e" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219f" />
+  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219f" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = { darkMode: "class" };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261219e" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219f" />
 </head>
 <body class="min-h-screen flex flex-col relative">
   <!-- 岁寒四友 · 疏影红梅 Canvas 背景 -->
@@ -163,7 +163,7 @@
     <section class="lg:col-span-8 flex flex-col gap-5">
       <!-- Unconfigured BYOK Banner -->
       <div id="apiSetupBanner" data-ink-dim class="hidden ink-card px-4 py-3 flex flex-wrap items-center justify-between gap-2" style="border-color: color-mix(in srgb, var(--marker) 38%, transparent);">
-        <span class="text-xs" style="color: var(--foreground);">
+        <span id="apiSetupBannerText" class="text-xs" style="color: var(--foreground);">
           🔑 你尚未配置自己的 API Key，当前仅可使用「仅获取视频」。配置后即可开启文字转录与 AI 总结。
         </span>
         <button type="button" id="bannerConfigBtn" class="ink-btn-primary px-3 py-1.5 text-xs font-medium">
@@ -414,6 +414,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=20261219e"></script>
+  <script type="module" src="/static/app.js?v=20261219f"></script>
 </body>
 </html>
