@@ -25,6 +25,7 @@ const userBar = document.getElementById("userBar");
 const userNameBadge = document.getElementById("userNameBadge");
 const openSettingsBtn = document.getElementById("openSettingsBtn");
 const settingsDot = document.getElementById("settingsDot");
+const openGuideBtn = document.getElementById("openGuideBtn");
 const openAdminBtn = document.getElementById("openAdminBtn");
 const logoutBtn = document.getElementById("logoutBtn");
 const apiSetupBanner = document.getElementById("apiSetupBanner");
@@ -66,6 +67,15 @@ const regModeBadge = document.getElementById("regModeBadge");
 const toggleRegModeBtn = document.getElementById("toggleRegModeBtn");
 const generateInviteBtn = document.getElementById("generateInviteBtn");
 const inviteCodeList = document.getElementById("inviteCodeList");
+
+const guideModal = document.getElementById("guideModal");
+const closeGuideBtn = document.getElementById("closeGuideBtn");
+const guideFooterConfirm = document.getElementById("guideFooterConfirm");
+const guideFooterReadonly = document.getElementById("guideFooterReadonly");
+const guideAgreeChk = document.getElementById("guideAgreeChk");
+const guideConfirmBtn = document.getElementById("guideConfirmBtn");
+const guideAcceptedTime = document.getElementById("guideAcceptedTime");
+const guideOkBtn = document.getElementById("guideOkBtn");
 
 const urlInput = document.getElementById("urlInput");
 const pasteBtn = document.getElementById("pasteBtn");
@@ -375,7 +385,54 @@ function syncUserUi() {
       bannerConfigBtn.textContent = "立即配置";
     }
   }
+  if (!currentUser.disclaimer_accepted) {
+    openGuideModal(true);
+  }
 }
+
+function openGuideModal(forceConfirm = false) {
+  const mustAccept = forceConfirm || !currentUser?.disclaimer_accepted;
+  closeGuideBtn.classList.toggle("hidden", mustAccept);
+  guideFooterConfirm.classList.toggle("hidden", !mustAccept);
+  guideFooterReadonly.classList.toggle("hidden", mustAccept);
+  if (mustAccept) {
+    guideAgreeChk.checked = false;
+    guideConfirmBtn.disabled = true;
+  } else {
+    const ts = currentUser?.disclaimer_accepted_at
+      ? currentUser.disclaimer_accepted_at.replace("T", " ")
+      : "";
+    guideAcceptedTime.textContent = ts ? `你已于 ${ts} 确认同意免责协议` : "你已确认同意免责协议";
+  }
+  guideModal.classList.remove("hidden");
+}
+
+function closeGuideModal() {
+  if (!currentUser?.disclaimer_accepted) return;
+  guideModal.classList.add("hidden");
+}
+
+openGuideBtn.onclick = () => openGuideModal(false);
+closeGuideBtn.onclick = closeGuideModal;
+guideOkBtn.onclick = closeGuideModal;
+guideAgreeChk.onchange = () => {
+  guideConfirmBtn.disabled = !guideAgreeChk.checked;
+};
+guideConfirmBtn.onclick = async () => {
+  if (!guideAgreeChk.checked) return;
+  guideConfirmBtn.disabled = true;
+  try {
+    const res = await fetch("/api/auth/accept-disclaimer", { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.user) currentUser = data.user;
+      guideModal.classList.add("hidden");
+      syncUserUi();
+    }
+  } finally {
+    guideConfirmBtn.disabled = !guideAgreeChk.checked;
+  }
+};
 
 async function refreshCurrentUser() {
   try {

@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>cc-v2md — 疏影红梅 · 视频转 AI 笔记</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219f" />
-  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219f" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219g" />
+  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219g" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = { darkMode: "class" };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261219f" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219g" />
 </head>
 <body class="min-h-screen flex flex-col relative">
   <!-- 岁寒四友 · 疏影红梅 Canvas 背景 -->
@@ -77,6 +77,9 @@
           <button type="button" id="openSettingsBtn" class="btn-secondary relative" title="配置你自己的 API Key 与模型">
             ⚙️ 模型配置
             <span id="settingsDot" class="hidden absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full" style="background: var(--marker);"></span>
+          </button>
+          <button type="button" id="openGuideBtn" class="btn-secondary" title="查看使用说明与免责协议">
+            📖 说明
           </button>
           <button type="button" id="openAdminBtn" class="hidden btn-secondary" title="用户管理">
             👥 管理
@@ -414,6 +417,65 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=20261219f"></script>
+  <!-- First-Login Guide & Disclaimer Modal -->
+  <div id="guideModal" class="hidden ink-modal-backdrop">
+    <div class="ink-card w-full max-w-3xl p-5 sm:p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-3 pb-3" style="border-bottom: 1px solid var(--border);">
+        <div>
+          <h3 class="text-lg font-bold font-serif-ink">欢迎使用 CC-v2md</h3>
+          <p class="text-xs mt-0.5" style="color: var(--muted-fg);">开始前请花半分钟了解使用说明与免责协议</p>
+        </div>
+        <button type="button" id="closeGuideBtn" class="hidden ink-icon-btn" title="关闭">✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- Left: Usage Guide -->
+        <div class="p-4 rounded-lg flex flex-col gap-2.5 text-xs leading-relaxed" style="background: var(--secondary); border: 1px solid var(--border);">
+          <div class="text-sm font-bold font-serif-ink flex items-center gap-1.5" style="color: var(--jade);">
+            <span>📖</span><span>使用说明</span>
+          </div>
+          <ul class="space-y-2 list-disc pl-4" style="color: var(--foreground);">
+            <li><strong>支持平台</strong>：粘贴 <strong>抖音（含长段分享口令）/ X / YouTube / B站</strong> 链接即可转换为结构化 Markdown 笔记。</li>
+            <li><strong>4 种笔记模板</strong>：标准笔记、AI 喂料版、逐字稿精校、仅逐字稿，生成后可随时切换重新整理。</li>
+            <li><strong>视频预览与导出</strong>：当前支持 <strong>抖音 / X</strong> 平台「🎬 仅获取视频」或按需加载播放（720p / 1080p），不消耗 API 额度。</li>
+            <li><strong>免费试用与自备 Key</strong>：新用户默认享 <strong>3 次免费试用转录额度</strong>（失败自动退回）；用完后在右上角「⚙️ 模型配置」填入自己的 API Key 即可无限使用（加密存储）。</li>
+            <li><strong>缓存说明</strong>：服务端视频缓存上限 <strong>2GB</strong>，超过 <strong>15 天</strong> 自动清理；重要视频请及时导出 MP4 保存到本地。</li>
+          </ul>
+        </div>
+
+        <!-- Right: Disclaimer -->
+        <div class="p-4 rounded-lg flex flex-col gap-2.5 text-xs leading-relaxed" style="background: var(--secondary); border: 1px solid var(--border);">
+          <div class="text-sm font-bold font-serif-ink flex items-center gap-1.5" style="color: var(--marker);">
+            <span>⚖️</span><span>免责协议</span>
+          </div>
+          <ul class="space-y-2 list-disc pl-4" style="color: var(--foreground);">
+            <li><strong>个人学习用途</strong>：本工具仅用于个人学习、资料整理与效率辅助，严禁用于任何违法、违规或商业侵权行为。</li>
+            <li><strong>版权与合规责任</strong>：所解析、预览、导出或转录的视频内容版权均归原作者及原平台所有；用户需自行确认拥有合法访问与使用权限，禁止未经授权二次分发。</li>
+            <li><strong>API Key 与第三方服务</strong>：用户自行填写的第三方模型接口与 API Key 均由用户本人负责保管与合规使用；本服务对第三方接口的可用性、准确性及计费不作担保。</li>
+            <li><strong>AI 内容免责</strong>：转写文本与 AI 总结可能存在识别误差或遗漏，仅供参考，请以原视频内容为准。</li>
+            <li><strong>服务稳定性与数据</strong>：本服务不保证 100% 不中断，请勿将本平台作为唯一永久备份；如因使用本工具产生任何纠纷或损失，由使用者自行承担。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="guideFooterConfirm" class="flex flex-wrap items-center justify-between gap-3 pt-3" style="border-top: 1px solid var(--border);">
+        <label class="flex items-center gap-2 text-xs cursor-pointer select-none">
+          <input type="checkbox" id="guideAgreeChk" class="accent-[#b5382a] w-4 h-4" />
+          <span>我已阅读并同意以上 <strong>免责协议</strong></span>
+        </label>
+        <button type="button" id="guideConfirmBtn" class="ink-btn-primary px-5 py-2 text-xs font-medium" disabled>
+          同意并开始使用
+        </button>
+      </div>
+      <div id="guideFooterReadonly" class="hidden flex items-center justify-between gap-3 pt-3" style="border-top: 1px solid var(--border);">
+        <span id="guideAcceptedTime" class="text-[11px]" style="color: var(--muted-fg);"></span>
+        <button type="button" id="guideOkBtn" class="ink-btn-primary px-5 py-2 text-xs font-medium">
+          我知道了
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js?v=20261219g"></script>
 </body>
 </html>

@@ -388,6 +388,13 @@ async def test_free_trial_quota_and_refund_on_failure(tmp_path: Path):
     assert reg.status_code == 201
     assert reg.json()["user"]["free_quota_limit"] == 3
     assert reg.json()["user"]["free_quota_remaining"] == 3
+    assert reg.json()["user"]["disclaimer_accepted"] is False
+
+    acc = user_client.post("/api/auth/accept-disclaimer")
+    assert acc.status_code == 200
+    assert acc.json()["user"]["disclaimer_accepted"] is True
+    assert acc.json()["user"]["disclaimer_accepted_at"]
+    assert user_client.get("/api/auth/me").json()["disclaimer_accepted"] is True
 
     # Uses 3 free trial transcriptions without configuring own API key
     created_ids = []

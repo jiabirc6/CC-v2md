@@ -46,6 +46,7 @@ class TaskStore:
                     role TEXT NOT NULL DEFAULT 'user',
                     is_active INTEGER NOT NULL DEFAULT 1,
                     free_quota_used INTEGER NOT NULL DEFAULT 0,
+                    disclaimer_accepted_at TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
                     last_login_at TEXT DEFAULT ''
                 )
@@ -58,6 +59,10 @@ class TaskStore:
             if "free_quota_used" not in user_cols:
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN free_quota_used INTEGER NOT NULL DEFAULT 0"
+                )
+            if "disclaimer_accepted_at" not in user_cols:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN disclaimer_accepted_at TEXT DEFAULT ''"
                 )
             conn.execute(
                 """
@@ -203,6 +208,22 @@ class TaskStore:
             conn.execute(
                 "UPDATE users SET last_login_at = ? WHERE id = ?", (now, user_id)
             )
+
+    def accept_user_disclaimer(self, user_id: str) -> str:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE users
+                SET disclaimer_accepted_at = COALESCE(NULLIF(disclaimer_accepted_at, ''), ?)
+                WHERE id = ?
+                """,
+                (now, user_id),
+            )
+            row = conn.execute(
+                "SELECT disclaimer_accepted_at FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+        return str(row["disclaimer_accepted_at"]) if row else now
 
     def update_user(
         self,

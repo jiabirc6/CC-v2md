@@ -144,6 +144,8 @@ def _public_user(
         "free_quota_limit": limit,
         "free_quota_remaining": remaining,
         "has_server_default": has_server_default,
+        "disclaimer_accepted": bool(user.get("disclaimer_accepted_at")),
+        "disclaimer_accepted_at": user.get("disclaimer_accepted_at") or "",
     }
 
 
@@ -432,6 +434,12 @@ def create_app(
     @app.get("/api/auth/me")
     async def auth_me(user: dict = Depends(require_user)):
         return _public_user_for(user)
+
+    @app.post("/api/auth/accept-disclaimer")
+    async def accept_disclaimer(user: dict = Depends(require_user)):
+        store.accept_user_disclaimer(user["id"])
+        refreshed = store.get_user_by_id(user["id"]) or user
+        return {"ok": True, "user": _public_user_for(refreshed)}
 
     # --- Per-user Settings APIs ---
 
