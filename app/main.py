@@ -743,7 +743,10 @@ def create_app(
 
         @app.get("/")
         async def index():
-            return FileResponse(WEB_DIR / "index.html")
+            return FileResponse(
+                WEB_DIR / "index.html",
+                headers={"Cache-Control": "no-store, must-revalidate"},
+            )
 
     return app
 
