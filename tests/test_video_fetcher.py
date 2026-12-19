@@ -132,6 +132,9 @@ def test_video_resolve_prepare_stream_download_and_delete(tmp_path: Path):
         _env_file=None,
         data_dir=tmp_path / "data",
         temp_dir=tmp_path / "tmp",
+        admin_username="admin",
+        admin_password="secret-password",
+        llm_api_key="server-test-key",
     )
     fake_fetcher = FakeVideoFetcher(settings)
     app = create_app(
@@ -140,6 +143,12 @@ def test_video_resolve_prepare_stream_download_and_delete(tmp_path: Path):
         video_fetcher=fake_fetcher,
     )
     client = TestClient(app)
+    assert (
+        client.post(
+            "/api/auth/login", json={"username": "admin", "password": "secret-password"}
+        ).status_code
+        == 200
+    )
 
     health = client.get("/api/health").json()
     assert health["video_platforms"] == ["douyin", "x"]

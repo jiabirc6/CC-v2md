@@ -30,8 +30,21 @@
           <p class="hidden sm:block text-[11px] font-serif-ink" style="color: var(--muted-fg);">疏影横斜 · 暗香浮动</p>
         </div>
       </div>
-      <div class="flex items-center gap-2.5">
-        <span id="healthBadge" class="text-xs px-2.5 py-1 rounded-full ink-badge">检查环境中...</span>
+      <div class="flex items-center gap-2">
+        <div id="userBar" class="hidden flex items-center gap-1.5">
+          <span id="userNameBadge" class="text-xs px-2.5 py-1 rounded-full ink-badge font-medium"></span>
+          <button type="button" id="openSettingsBtn" class="btn-secondary relative" title="配置你自己的 API Key 与模型">
+            ⚙️ 模型配置
+            <span id="settingsDot" class="hidden absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full" style="background: var(--marker);"></span>
+          </button>
+          <button type="button" id="openAdminBtn" class="hidden btn-secondary" title="用户管理">
+            👥 管理
+          </button>
+          <button type="button" id="logoutBtn" class="btn-secondary" title="退出登录">
+            退出
+          </button>
+        </div>
+        <span id="healthBadge" class="hidden sm:inline-block text-xs px-2.5 py-1 rounded-full ink-badge">检查环境中...</span>
         <button id="themeToggleBtn" class="ink-icon-btn" title="切换宣纸日间 / 玄墨夜间">
           🌙
         </button>
@@ -39,30 +52,66 @@
     </div>
   </header>
 
-  <!-- Auth Gate -->
-  <div id="authGate" class="hidden flex-1 flex items-center justify-center px-4 relative z-10">
-    <form id="authForm" data-ink-dim class="w-full max-w-sm ink-card p-6 flex flex-col gap-4">
-      <div>
-        <h2 class="text-lg font-bold font-serif-ink">输入访问口令</h2>
-        <p class="text-xs mt-1" style="color: var(--muted-fg);">当前服务已开启访问保护，解锁后浏览器将自动记住状态。</p>
+  <!-- Auth Gate (Multi-user Login / Register) -->
+  <div id="authGate" class="hidden flex-1 flex items-center justify-center px-4 py-8 relative z-10">
+    <div data-ink-dim class="w-full max-w-sm ink-card p-6 flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 id="authTitle" class="text-lg font-bold font-serif-ink">欢迎使用 cc-v2md</h2>
+          <p id="authSubtitle" class="text-xs mt-1" style="color: var(--muted-fg);">登录后管理专属转录记录与个人 API Key</p>
+        </div>
       </div>
-      <input
-        id="authPasswordInput"
-        type="password"
-        placeholder="请输入 ACCESS_PASSWORD"
-        class="ink-input w-full px-3.5 py-2.5 text-sm"
-      />
-      <span id="authError" class="text-xs" style="color: var(--marker);"></span>
-      <button type="submit" class="ink-btn-primary w-full py-2.5 text-sm font-medium">
-        解锁进入
-      </button>
-    </form>
+
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-lg" style="background: var(--secondary);">
+        <button type="button" id="authTabLogin" class="auth-tab active">登录</button>
+        <button type="button" id="authTabRegister" class="auth-tab">注册</button>
+      </div>
+
+      <form id="authForm" class="flex flex-col gap-3">
+        <div id="bootstrapNotice" class="hidden text-xs px-3 py-2 rounded-lg" style="background: color-mix(in srgb, var(--jade) 14%, transparent); color: var(--jade);">
+          首次注册将自动成为管理员账号，无需邀请码。
+        </div>
+        <input
+          id="authUsernameInput"
+          type="text"
+          autocomplete="username"
+          placeholder="用户名（2-32 位）"
+          class="ink-input w-full px-3.5 py-2.5 text-sm"
+        />
+        <input
+          id="authPasswordInput"
+          type="password"
+          autocomplete="current-password"
+          placeholder="密码（至少 6 位）"
+          class="ink-input w-full px-3.5 py-2.5 text-sm"
+        />
+        <input
+          id="authInviteInput"
+          type="text"
+          placeholder="邀请码（注册必填）"
+          class="hidden ink-input w-full px-3.5 py-2.5 text-sm"
+        />
+        <span id="authError" class="text-xs empty:hidden" style="color: var(--marker);"></span>
+        <button type="submit" id="authSubmitBtn" class="ink-btn-primary w-full py-2.5 text-sm font-medium">
+          登录进入
+        </button>
+      </form>
+    </div>
   </div>
 
   <!-- Main Workspace -->
-  <main id="mainWorkspace" class="max-w-6xl w-full mx-auto px-4 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 relative z-10">
+  <main id="mainWorkspace" class="hidden max-w-6xl w-full mx-auto px-4 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 relative z-10">
     <!-- Left/Main column -->
     <section class="lg:col-span-8 flex flex-col gap-5">
+      <!-- Unconfigured BYOK Banner -->
+      <div id="apiSetupBanner" data-ink-dim class="hidden ink-card px-4 py-3 flex flex-wrap items-center justify-between gap-2" style="border-color: color-mix(in srgb, var(--marker) 38%, transparent);">
+        <span class="text-xs" style="color: var(--foreground);">
+          🔑 你尚未配置自己的 API Key，当前仅可使用「仅获取视频」。配置后即可开启文字转录与 AI 总结。
+        </span>
+        <button type="button" id="bannerConfigBtn" class="ink-btn-primary px-3 py-1.5 text-xs font-medium">
+          立即配置
+        </button>
+      </div>
       <form id="submitForm" data-ink-dim class="ink-card p-5 flex flex-col gap-3.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <label for="urlInput" class="text-sm font-semibold font-serif-ink">粘贴视频链接或抖音分享口令</label>
@@ -194,6 +243,97 @@
       <div id="historyList" class="flex flex-col gap-2 text-sm max-h-[540px] overflow-y-auto pr-0.5"></div>
     </aside>
   </main>
+
+  <!-- User Model Settings Modal -->
+  <div id="settingsModal" class="hidden ink-modal-backdrop">
+    <div class="ink-card w-full max-w-xl p-5 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between gap-2 pb-2" style="border-bottom: 1px solid var(--border);">
+        <div>
+          <h3 class="text-base font-bold font-serif-ink">个人模型配置</h3>
+          <p class="text-[11px] mt-0.5" style="color: var(--muted-fg);">你的 API Key 将加密保存在服务端，仅用于你的转录任务</p>
+        </div>
+        <button type="button" id="closeSettingsBtn" class="ink-icon-btn">✕</button>
+      </div>
+
+      <label id="serverDefaultRow" class="hidden flex items-center gap-2 text-xs px-3 py-2 rounded-lg cursor-pointer" style="background: var(--secondary);">
+        <input type="checkbox" id="useServerDefaultChk" class="accent-[#b5382a]" />
+        <span>复用服务端默认 <code>.env</code> 配置（仅管理员可用）</span>
+      </label>
+
+      <div id="customConfigFields" class="flex flex-col gap-3.5">
+        <div class="flex flex-wrap items-center gap-2" id="providerModeGroup">
+          <button type="button" data-provider="gemini" class="style-pill active">✨ Gemini 一体化（推荐）</button>
+          <button type="button" data-provider="api" class="style-pill">🧩 自定义 LLM + 独立 ASR</button>
+        </div>
+
+        <p id="providerModeHint" class="text-[11px]" style="color: var(--muted-fg);">
+          只需填写一个 Google Gemini API Key，即可同时完成音频听写与 AI 笔记总结。
+        </p>
+
+        <div class="flex flex-col gap-2.5">
+          <div class="text-xs font-semibold font-serif-ink" style="color: var(--marker);">LLM 总结模型（兼容 OpenAI 接口）</div>
+          <input id="llmBaseUrlInput" type="url" placeholder="Base URL，如 https://generativelanguage.googleapis.com/v1beta/openai" class="ink-input w-full px-3 py-2 text-xs" />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="llmModelInput" type="text" placeholder="模型名，如 gemini-2.5-flash" class="ink-input w-full px-3 py-2 text-xs" />
+            <div class="flex items-center gap-1.5">
+              <input id="llmApiKeyInput" type="password" placeholder="API Key（留空保持不变）" class="ink-input w-full px-3 py-2 text-xs" />
+              <button type="button" id="clearLlmKeyBtn" class="hidden btn-secondary shrink-0 px-2 py-2 text-[11px]">清除</button>
+            </div>
+          </div>
+          <span id="llmKeyStatus" class="text-[11px]" style="color: var(--muted-fg);"></span>
+        </div>
+
+        <div id="asrConfigSection" class="hidden flex flex-col gap-2.5 pt-2" style="border-top: 1px dashed var(--border);">
+          <div class="text-xs font-semibold font-serif-ink" style="color: var(--accent-ink);">独立 ASR 语音听写（如硅基流动 SenseVoiceSmall / Groq Whisper）</div>
+          <input id="asrBaseUrlInput" type="url" placeholder="ASR Base URL，如 https://api.siliconflow.cn/v1" class="ink-input w-full px-3 py-2 text-xs" />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="asrModelInput" type="text" placeholder="ASR 模型，如 FunAudioLLM/SenseVoiceSmall" class="ink-input w-full px-3 py-2 text-xs" />
+            <div class="flex items-center gap-1.5">
+              <input id="asrApiKeyInput" type="password" placeholder="ASR API Key（留空保持不变）" class="ink-input w-full px-3 py-2 text-xs" />
+              <button type="button" id="clearAsrKeyBtn" class="hidden btn-secondary shrink-0 px-2 py-2 text-[11px]">清除</button>
+            </div>
+          </div>
+          <span id="asrKeyStatus" class="text-[11px]" style="color: var(--muted-fg);"></span>
+        </div>
+      </div>
+
+      <span id="settingsMessage" class="text-xs empty:hidden"></span>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2" style="border-top: 1px solid var(--border);">
+        <button type="button" id="testSettingsBtn" class="btn-secondary">🔌 测试连接</button>
+        <div class="flex items-center gap-2">
+          <button type="button" id="cancelSettingsBtn" class="btn-secondary">取消</button>
+          <button type="button" id="saveSettingsBtn" class="ink-btn-primary px-4 py-1.5 text-xs font-medium">保存配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Users Modal -->
+  <div id="adminModal" class="hidden ink-modal-backdrop">
+    <div class="ink-card w-full max-w-2xl p-5 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between gap-2 pb-2" style="border-bottom: 1px solid var(--border);">
+        <div>
+          <h3 class="text-base font-bold font-serif-ink">用户管理</h3>
+          <p class="text-[11px] mt-0.5" style="color: var(--muted-fg);">查看注册用户、任务数、启停账号或重置密码</p>
+        </div>
+        <button type="button" id="closeAdminBtn" class="ink-icon-btn">✕</button>
+      </div>
+
+      <form id="adminCreateUserForm" class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <input id="adminNewUsername" type="text" placeholder="新用户名" class="ink-input sm:col-span-4 px-3 py-1.5 text-xs" />
+        <input id="adminNewPassword" type="password" placeholder="初始密码（至少6位）" class="ink-input sm:col-span-4 px-3 py-1.5 text-xs" />
+        <select id="adminNewRole" class="ink-input sm:col-span-2 px-2 py-1.5 text-xs">
+          <option value="user">普通用户</option>
+          <option value="admin">管理员</option>
+        </select>
+        <button type="submit" class="ink-btn-primary sm:col-span-2 px-3 py-1.5 text-xs font-medium">创建</button>
+      </form>
+      <span id="adminMessage" class="text-xs empty:hidden"></span>
+
+      <div id="adminUserList" class="flex flex-col gap-2"></div>
+    </div>
+  </div>
 
   <script type="module" src="/static/app.js"></script>
 </body>

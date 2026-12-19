@@ -5,20 +5,34 @@ from app.config import Settings
 from app.main import create_app
 
 
-def test_create_task_rejects_invalid_input(tmp_path: Path):
-    settings = Settings(_env_file=None, data_dir=tmp_path / "data", temp_dir=tmp_path / "tmp")
+def _make_configured_client(tmp_path: Path) -> TestClient:
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        temp_dir=tmp_path / "tmp",
+        admin_username="admin",
+        admin_password="secret-password",
+        llm_api_key="server-test-key",
+        invite_code="INVITE123",
+    )
     app = create_app(settings=settings, start_background_tasks=False)
     client = TestClient(app)
+    resp = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "secret-password"},
+    )
+    assert resp.status_code == 200
+    return client
 
+
+def test_create_task_rejects_invalid_input(tmp_path: Path):
+    client = _make_configured_client(tmp_path)
     resp = client.post("/api/tasks", json={"input": "没有链接的文本"})
     assert resp.status_code == 400
 
 
 def test_create_and_list_task(tmp_path: Path):
-    settings = Settings(_env_file=None, data_dir=tmp_path / "data", temp_dir=tmp_path / "tmp")
-    app = create_app(settings=settings, start_background_tasks=False)
-    client = TestClient(app)
-
+    client = _make_configured_client(tmp_path)
     resp = client.post("/api/tasks", json={"input": "分享视频 https://v.douyin.com/abc/"})
     assert resp.status_code == 201
     data = resp.json()
@@ -31,29 +45,34 @@ def test_create_and_list_task(tmp_path: Path):
     assert list_resp.json()[0]["id"] == task_id
 
 
-def test_access_password_protects_tasks_and_unlocks(tmp_path: Path):
+def test_auth_protects_tasks_and_unlocks(tmp_path: Path):
     settings = Settings(
         _env_file=None,
         data_dir=tmp_path / "data",
         temp_dir=tmp_path / "tmp",
-        access_password="secret-pass",
+        admin_username="admin",
+        admin_password="secret-password",
     )
     app = create_app(settings=settings, start_background_tasks=False)
     client = TestClient(app)
 
     assert client.get("/api/tasks").status_code == 401
-    assert client.post("/api/auth", json={"password": "wrong"}).status_code == 401
+    assert (
+        client.post(
+            "/api/auth/login", json={"username": "admin", "password": "wrong"}
+        ).status_code
+        == 401
+    )
 
-    ok_resp = client.post("/api/auth", json={"password": "secret-pass"})
+    ok_resp = client.post(
+        "/api/auth/login", json={"username": "admin", "password": "secret-password"}
+    )
     assert ok_resp.status_code == 200
     assert client.get("/api/tasks").status_code == 200
 
 
 def test_create_task_accepts_style(tmp_path: Path):
-    settings = Settings(_env_file=None, data_dir=tmp_path / "data", temp_dir=tmp_path / "tmp")
-    app = create_app(settings=settings, start_background_tasks=False)
-    client = TestClient(app)
-
+    client = _make_configured_client(tmp_path)
     resp = client.post(
         "/api/tasks",
         json={"input": "https://youtu.be/abc", "style": "ai_feed"},

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 from typing import AsyncGenerator, Callable
 
+from app.auth.security import SecretBox
 from app.config import Settings
 from app.extractor import get_extractor
 from app.extractor.base import MediaInfo
@@ -20,6 +21,68 @@ from app.summarizer.markdown_builder import build_markdown
 from app.transcriber.asr_client import ASRClient
 from app.transcriber.audio import prepare_audio_chunks
 
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_ASR_BASE_URL = "https://api.siliconflow.cn/v1"
+DEFAULT_ASR_MODEL = "FunAudioLLM/SenseVoiceSmall"
+
+
+def resolve_effective_settings(
+    base_settings: Settings,
+    user: dict | None,
+    user_settings: dict | None,
+    secret_box: SecretBox | None,
+) -> Settings:
+    """Build a per-user Settings copy. Strictly enforces BYOK for non-admin users."""
+    if not user:
+        return base_settings
+    if user.get("role") == "admin" and user_settings and user_settings.get("use_server_default"):
+        return base_settings
+
+    raw = user_settings or {}
+    llm_key = secret_box.decrypt(raw.get("llm_api_key_enc") or "") if secret_box else ""
+    asr_key = secret_box.decrypt(raw.get("asr_api_key_enc") or "") if secret_box else ""
+    provider = (raw.get("asr_provider") or "gemini").strip().lower()
+    if provider not in ("gemini", "api"):
+        provider = "gemini"
+
+    llm_base = (raw.get("llm_base_url") or "").strip()
+    llm_model = (raw.get("llm_model") or "").strip()
+    asr_base = (raw.get("asr_base_url") or "").strip()
+    asr_model = (raw.get("asr_model") or "").strip()
+
+    if provider == "gemini":
+        llm_base = llm_base or DEFAULT_GEMINI_BASE_URL
+        llm_model = llm_model or DEFAULT_GEMINI_MODEL
+        asr_key = llm_key
+    else:
+        asr_base = asr_base or DEFAULT_ASR_BASE_URL
+        asr_model = asr_model or DEFAULT_ASR_MODEL
+
+    return base_settings.model_copy(
+        update={
+            "asr_provider": provider,
+            "llm_base_url": llm_base,
+            "llm_api_key": llm_key,
+            "llm_model": llm_model,
+            "asr_base_url": asr_base,
+            "asr_api_key": asr_key,
+            "asr_model": asr_model,
+        }
+    )
+
+
+def has_usable_api_config(
+    base_settings: Settings,
+    user: dict | None,
+    user_settings: dict | None,
+    secret_box: SecretBox | None,
+) -> bool:
+    eff = resolve_effective_settings(base_settings, user, user_settings, secret_box)
+    if eff.asr_provider == "gemini":
+        return bool(eff.llm_api_key)
+    return bool(eff.asr_api_key or eff.llm_api_key)
+
 
 class PipelineRunner:
     def __init__(
@@ -29,13 +92,27 @@ class PipelineRunner:
         extractor_factory: Callable = get_extractor,
         asr_client: ASRClient | None = None,
         llm_client: LLMClient | None = None,
+        secret_box: SecretBox | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
         self.extractor_factory = extractor_factory
-        self.asr_client = asr_client or ASRClient(settings)
-        self.llm_client = llm_client or LLMClient(settings)
+        self._injected_asr_client = asr_client
+        self._injected_llm_client = llm_client
+        self.secret_box = secret_box
         self._subscribers: dict[str, list[asyncio.Queue[dict]]] = defaultdict(list)
+
+    def _get_task_settings(self, task: dict) -> Settings:
+        user_id = (task.get("user_id") or "").strip()
+        if not user_id:
+            return self.settings
+        user = self.store.get_user_by_id(user_id)
+        if not user:
+            raise RuntimeError("任务所属用户不存在")
+        user_settings = self.store.get_user_settings(user_id)
+        return resolve_effective_settings(
+            self.settings, user, user_settings, self.secret_box
+        )
 
     def _emit(self, task_id: str, status: str, message: str, done: bool = False) -> None:
         self.store.update_task(task_id, status=status, stage_message=message)
@@ -68,8 +145,23 @@ class PipelineRunner:
             return
         work_dir = self.settings.temp_dir / task_id
         try:
+            eff_settings = self._get_task_settings(task)
+            asr_client = self._injected_asr_client or ASRClient(eff_settings)
+            llm_client = self._injected_llm_client or LLMClient(eff_settings)
+
+            style = (task.get("style") or "standard").strip()
+            if (task.get("user_id") or "").strip():
+                if eff_settings.asr_provider == "gemini" and not eff_settings.llm_api_key:
+                    raise RuntimeError("请先在右上角「模型配置」中填写你的 API Key")
+                if (
+                    eff_settings.asr_provider == "api"
+                    and not eff_settings.asr_api_key
+                    and not eff_settings.llm_api_key
+                ):
+                    raise RuntimeError("请先在右上角「模型配置」中填写你的 API Key")
+
             self._emit(task_id, "extracting", "正在解析视频链接与媒体信息...")
-            extractor = self.extractor_factory(task["platform"], self.settings)
+            extractor = self.extractor_factory(task["platform"], eff_settings)
             media = await extractor.extract(task["url"], task["platform"], work_dir)
             update_fields: dict = {
                 "title": media.title,
@@ -111,18 +203,17 @@ class PipelineRunner:
                 if not media.audio_path:
                     raise RuntimeError("未获取到可用音频文件")
                 max_mb = (
-                    min(self.settings.max_audio_mb, 10)
-                    if (self.settings.asr_provider or "").strip().lower() == "gemini"
-                    else self.settings.max_audio_mb
+                    min(eff_settings.max_audio_mb, 10)
+                    if (eff_settings.asr_provider or "").strip().lower() == "gemini"
+                    else eff_settings.max_audio_mb
                 )
                 chunks = await prepare_audio_chunks(
                     media.audio_path, work_dir, max_mb=max_mb
                 )
-                transcript = await self.asr_client.transcribe_chunks(chunks)
+                transcript = await asr_client.transcribe_chunks(chunks)
 
             self.store.update_task(task_id, transcript=transcript)
 
-            style = (task.get("style") or "standard").strip()
             summary: str | None = None
             llm_error = ""
             if style == "transcript_only":
@@ -132,9 +223,9 @@ class PipelineRunner:
                 self._emit(task_id, "summarizing", "正在调用 AI 整理为结构化 Markdown...")
                 try:
                     if style == "standard":
-                        summary = await self.llm_client.summarize(media, transcript)
+                        summary = await llm_client.summarize(media, transcript)
                     else:
-                        summary = await self.llm_client.summarize(
+                        summary = await llm_client.summarize(
                             media, transcript, style=style
                         )
                 except Exception as exc:
@@ -170,12 +261,14 @@ class PipelineRunner:
             url=task["url"],
             duration=task.get("duration"),
         )
+        eff_settings = self._get_task_settings(task)
+        llm_client = self._injected_llm_client or LLMClient(eff_settings)
         if style == "transcript_only":
             summary = "> 仅提取纯逐字稿模式，已跳过 AI 总结。"
         elif style == "standard":
-            summary = await self.llm_client.summarize(media, task["transcript"])
+            summary = await llm_client.summarize(media, task["transcript"])
         else:
-            summary = await self.llm_client.summarize(
+            summary = await llm_client.summarize(
                 media, task["transcript"], style=style
             )
         markdown = build_markdown(media, task["transcript"], summary)

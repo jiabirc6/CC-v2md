@@ -5,10 +5,59 @@ const plumCanvas = document.getElementById("plumCanvas");
 const sealBreezeBtn = document.getElementById("sealBreezeBtn");
 const themeToggleBtn = document.getElementById("themeToggleBtn");
 const authGate = document.getElementById("authGate");
+const authTitle = document.getElementById("authTitle");
+const authSubtitle = document.getElementById("authSubtitle");
+const authTabLogin = document.getElementById("authTabLogin");
+const authTabRegister = document.getElementById("authTabRegister");
+const bootstrapNotice = document.getElementById("bootstrapNotice");
 const authForm = document.getElementById("authForm");
+const authUsernameInput = document.getElementById("authUsernameInput");
 const authPasswordInput = document.getElementById("authPasswordInput");
+const authInviteInput = document.getElementById("authInviteInput");
+const authSubmitBtn = document.getElementById("authSubmitBtn");
 const authError = document.getElementById("authError");
 const mainWorkspace = document.getElementById("mainWorkspace");
+
+const userBar = document.getElementById("userBar");
+const userNameBadge = document.getElementById("userNameBadge");
+const openSettingsBtn = document.getElementById("openSettingsBtn");
+const settingsDot = document.getElementById("settingsDot");
+const openAdminBtn = document.getElementById("openAdminBtn");
+const logoutBtn = document.getElementById("logoutBtn");
+const apiSetupBanner = document.getElementById("apiSetupBanner");
+const bannerConfigBtn = document.getElementById("bannerConfigBtn");
+
+const settingsModal = document.getElementById("settingsModal");
+const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+const cancelSettingsBtn = document.getElementById("cancelSettingsBtn");
+const serverDefaultRow = document.getElementById("serverDefaultRow");
+const useServerDefaultChk = document.getElementById("useServerDefaultChk");
+const customConfigFields = document.getElementById("customConfigFields");
+const providerModeGroup = document.getElementById("providerModeGroup");
+const providerModeHint = document.getElementById("providerModeHint");
+const llmBaseUrlInput = document.getElementById("llmBaseUrlInput");
+const llmModelInput = document.getElementById("llmModelInput");
+const llmApiKeyInput = document.getElementById("llmApiKeyInput");
+const llmKeyStatus = document.getElementById("llmKeyStatus");
+const clearLlmKeyBtn = document.getElementById("clearLlmKeyBtn");
+const asrConfigSection = document.getElementById("asrConfigSection");
+const asrBaseUrlInput = document.getElementById("asrBaseUrlInput");
+const asrModelInput = document.getElementById("asrModelInput");
+const asrApiKeyInput = document.getElementById("asrApiKeyInput");
+const asrKeyStatus = document.getElementById("asrKeyStatus");
+const clearAsrKeyBtn = document.getElementById("clearAsrKeyBtn");
+const settingsMessage = document.getElementById("settingsMessage");
+const testSettingsBtn = document.getElementById("testSettingsBtn");
+const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+
+const adminModal = document.getElementById("adminModal");
+const closeAdminBtn = document.getElementById("closeAdminBtn");
+const adminCreateUserForm = document.getElementById("adminCreateUserForm");
+const adminNewUsername = document.getElementById("adminNewUsername");
+const adminNewPassword = document.getElementById("adminNewPassword");
+const adminNewRole = document.getElementById("adminNewRole");
+const adminMessage = document.getElementById("adminMessage");
+const adminUserList = document.getElementById("adminUserList");
 
 const urlInput = document.getElementById("urlInput");
 const pasteBtn = document.getElementById("pasteBtn");
@@ -68,6 +117,13 @@ let defaultVideoQuality = "720p";
 let videoExpanded = false;
 let videoLoading = false;
 let loadedVideoKey = "";
+let currentUser = null;
+let authMode = "login";
+let needsBootstrap = false;
+let inviteRequired = true;
+let selectedProviderMode = "gemini";
+let pendingClearLlmKey = false;
+let pendingClearAsrKey = false;
 
 const STAGE_WIDTH = {
   pending: "15%",
@@ -226,11 +282,342 @@ function updateStepIndicators(status, message) {
   });
 }
 
+function setAuthMode(mode) {
+  authMode = mode;
+  authError.textContent = "";
+  const isReg = mode === "register";
+  authTabLogin.classList.toggle("active", !isReg);
+  authTabRegister.classList.toggle("active", isReg);
+  authSubmitBtn.textContent = isReg ? (needsBootstrap ? "创建管理员并进入" : "注册并进入") : "登录进入";
+  authPasswordInput.setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+  bootstrapNotice.classList.toggle("hidden", !(isReg && needsBootstrap));
+  authInviteInput.classList.toggle("hidden", !(isReg && inviteRequired));
+  if (isReg && needsBootstrap) {
+    authTitle.textContent = "初始化管理员账号";
+    authSubtitle.textContent = "系统尚无用户，首次注册自动成为管理员";
+  } else {
+    authTitle.textContent = "欢迎使用 cc-v2md";
+    authSubtitle.textContent = isReg ? "使用邀请码创建你的专属账号" : "登录后管理专属转录记录与个人 API Key";
+  }
+}
+
+authTabLogin.onclick = () => setAuthMode("login");
+authTabRegister.onclick = () => setAuthMode("register");
+
+function syncUserUi() {
+  if (!currentUser) {
+    userBar.classList.add("hidden");
+    apiSetupBanner.classList.add("hidden");
+    authGate.classList.remove("hidden");
+    mainWorkspace.classList.add("hidden");
+    return;
+  }
+  authGate.classList.add("hidden");
+  mainWorkspace.classList.remove("hidden");
+  userBar.classList.remove("hidden");
+  userNameBadge.textContent = currentUser.role === "admin"
+    ? `${currentUser.username} · 管`
+    : currentUser.username;
+  openAdminBtn.classList.toggle("hidden", currentUser.role !== "admin");
+  const unconfigured = !currentUser.configured;
+  settingsDot.classList.toggle("hidden", !unconfigured);
+  apiSetupBanner.classList.toggle("hidden", !unconfigured);
+}
+
+function setProviderMode(mode) {
+  selectedProviderMode = mode === "api" ? "api" : "gemini";
+  providerModeGroup.querySelectorAll(".style-pill").forEach((b) => {
+    b.classList.toggle("active", b.dataset.provider === selectedProviderMode);
+  });
+  const isApi = selectedProviderMode === "api";
+  asrConfigSection.classList.toggle("hidden", !isApi);
+  providerModeHint.textContent = isApi
+    ? "LLM 用于笔记总结（如 DeepSeek / OpenAI / 中转站），ASR 用于音频听写（如硅基流动 SenseVoiceSmall / Groq Whisper）。"
+    : "只需填写一个 Google Gemini API Key，即可同时完成音频听写与 AI 笔记总结。";
+  if (!isApi && !llmBaseUrlInput.value.trim()) {
+    llmBaseUrlInput.value = "https://generativelanguage.googleapis.com/v1beta/openai";
+  }
+  if (!isApi && !llmModelInput.value.trim()) {
+    llmModelInput.value = "gemini-2.5-flash";
+  }
+}
+
+providerModeGroup.querySelectorAll(".style-pill").forEach((btn) => {
+  btn.onclick = () => setProviderMode(btn.dataset.provider);
+});
+
+useServerDefaultChk.onchange = () => {
+  customConfigFields.classList.toggle("opacity-45", useServerDefaultChk.checked);
+  customConfigFields.classList.toggle("pointer-events-none", useServerDefaultChk.checked);
+};
+
+async function openSettingsModal() {
+  settingsMessage.textContent = "";
+  llmApiKeyInput.value = "";
+  asrApiKeyInput.value = "";
+  pendingClearLlmKey = false;
+  pendingClearAsrKey = false;
+  settingsModal.classList.remove("hidden");
+
+  const res = await fetch("/api/user/settings");
+  if (!res.ok) {
+    settingsMessage.style.color = "var(--marker)";
+    settingsMessage.textContent = "加载配置失败，请重试";
+    return;
+  }
+  const s = await res.json();
+  serverDefaultRow.classList.toggle("hidden", !s.can_use_server_default);
+  useServerDefaultChk.checked = Boolean(s.use_server_default);
+  customConfigFields.classList.toggle("opacity-45", useServerDefaultChk.checked);
+  customConfigFields.classList.toggle("pointer-events-none", useServerDefaultChk.checked);
+
+  llmBaseUrlInput.value = s.llm_base_url || "";
+  llmModelInput.value = s.llm_model || "";
+  asrBaseUrlInput.value = s.asr_base_url || "";
+  asrModelInput.value = s.asr_model || "";
+
+  llmKeyStatus.textContent = s.has_llm_api_key
+    ? `当前已保存：${s.llm_api_key_masked}（留空保持不变）`
+    : "尚未配置 LLM / Gemini API Key";
+  clearLlmKeyBtn.classList.toggle("hidden", !s.has_llm_api_key);
+
+  asrKeyStatus.textContent = s.has_asr_api_key
+    ? `当前已保存：${s.asr_api_key_masked}（留空保持不变）`
+    : "尚未配置 ASR API Key";
+  clearAsrKeyBtn.classList.toggle("hidden", !s.has_asr_api_key);
+
+  setProviderMode(s.asr_provider || "gemini");
+}
+
+function closeSettingsModal() {
+  settingsModal.classList.add("hidden");
+}
+
+openSettingsBtn.onclick = openSettingsModal;
+bannerConfigBtn.onclick = openSettingsModal;
+closeSettingsBtn.onclick = closeSettingsModal;
+cancelSettingsBtn.onclick = closeSettingsModal;
+
+clearLlmKeyBtn.onclick = () => {
+  pendingClearLlmKey = true;
+  llmApiKeyInput.value = "";
+  llmKeyStatus.textContent = "保存后将清除已存 LLM Key";
+  clearLlmKeyBtn.classList.add("hidden");
+};
+
+clearAsrKeyBtn.onclick = () => {
+  pendingClearAsrKey = true;
+  asrApiKeyInput.value = "";
+  asrKeyStatus.textContent = "保存后将清除已存 ASR Key";
+  clearAsrKeyBtn.classList.add("hidden");
+};
+
+function readSettingsPayload() {
+  return {
+    asr_provider: selectedProviderMode,
+    llm_base_url: llmBaseUrlInput.value.trim(),
+    llm_model: llmModelInput.value.trim(),
+    llm_api_key: llmApiKeyInput.value.trim(),
+    asr_base_url: asrBaseUrlInput.value.trim(),
+    asr_model: asrModelInput.value.trim(),
+    asr_api_key: asrApiKeyInput.value.trim(),
+    clear_llm_key: pendingClearLlmKey,
+    clear_asr_key: pendingClearAsrKey,
+    use_server_default: useServerDefaultChk.checked,
+  };
+}
+
+testSettingsBtn.onclick = async () => {
+  testSettingsBtn.disabled = true;
+  settingsMessage.style.color = "var(--muted-fg)";
+  settingsMessage.textContent = "正在测试连接...";
+  try {
+    const res = await fetch("/api/user/settings/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(readSettingsPayload()),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      settingsMessage.style.color = "var(--marker)";
+      settingsMessage.textContent = data.detail || "测试失败";
+      return;
+    }
+    settingsMessage.style.color = "var(--jade)";
+    settingsMessage.textContent = data.message || "连接成功！";
+  } catch {
+    settingsMessage.style.color = "var(--marker)";
+    settingsMessage.textContent = "网络请求失败";
+  } finally {
+    testSettingsBtn.disabled = false;
+  }
+};
+
+saveSettingsBtn.onclick = async () => {
+  saveSettingsBtn.disabled = true;
+  settingsMessage.style.color = "var(--muted-fg)";
+  settingsMessage.textContent = "保存中...";
+  try {
+    const res = await fetch("/api/user/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(readSettingsPayload()),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      settingsMessage.style.color = "var(--marker)";
+      settingsMessage.textContent = data.detail || "保存失败";
+      return;
+    }
+    if (currentUser) {
+      currentUser.configured = Boolean(data.configured);
+      syncUserUi();
+    }
+    settingsMessage.style.color = "var(--jade)";
+    settingsMessage.textContent = data.configured ? "保存成功，现在可以开始转录了！" : "已保存（仍需填写 API Key 才可文字转录）";
+    setTimeout(closeSettingsModal, 700);
+  } catch {
+    settingsMessage.style.color = "var(--marker)";
+    settingsMessage.textContent = "网络请求失败";
+  } finally {
+    saveSettingsBtn.disabled = false;
+  }
+};
+
+// --- Admin Modal ---
+async function loadAdminUsers() {
+  const res = await fetch("/api/admin/users");
+  if (!res.ok) {
+    adminMessage.style.color = "var(--marker)";
+    adminMessage.textContent = "获取用户列表失败";
+    return;
+  }
+  const users = await res.json();
+  adminUserList.innerHTML = "";
+  for (const u of users) {
+    const row = document.createElement("div");
+    row.className = "history-item flex flex-wrap items-center justify-between gap-2";
+
+    const info = document.createElement("div");
+    info.className = "min-w-0 flex-1";
+    const nameLine = document.createElement("div");
+    nameLine.className = "flex flex-wrap items-center gap-1.5 text-xs font-semibold";
+    nameLine.textContent = u.username;
+
+    const roleBadge = document.createElement("span");
+    roleBadge.className = "px-1.5 py-0.5 rounded text-[10px] font-medium " +
+      (u.role === "admin" ? "bg-rose-500/15 text-rose-600 dark:text-rose-400" : "ink-badge");
+    roleBadge.textContent = u.role === "admin" ? "管理员" : "普通用户";
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = "px-1.5 py-0.5 rounded text-[10px] font-medium " +
+      (u.is_active ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-400");
+    statusBadge.textContent = u.is_active ? "正常" : "已停用";
+    nameLine.append(roleBadge, statusBadge);
+
+    const meta = document.createElement("div");
+    meta.className = "text-[11px] mt-0.5";
+    meta.style.color = "var(--muted-fg)";
+    meta.textContent = `任务数：${u.task_count} · 最近登录：${u.last_login_at ? u.last_login_at.replace("T", " ") : "从未"}`;
+    info.append(nameLine, meta);
+
+    const actions = document.createElement("div");
+    actions.className = "flex items-center gap-1.5";
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "btn-secondary px-2 py-1 text-[11px]";
+    resetBtn.textContent = "重置密码";
+    resetBtn.onclick = async () => {
+      const pw = prompt(`为用户「${u.username}」输入新密码（至少 6 位）：`);
+      if (!pw) return;
+      const r = await fetch(`/api/admin/users/${u.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ new_password: pw }),
+      });
+      const d = await r.json();
+      adminMessage.style.color = r.ok ? "var(--jade)" : "var(--marker)";
+      adminMessage.textContent = r.ok ? `已重置「${u.username}」的密码` : (d.detail || "重置失败");
+    };
+    actions.appendChild(resetBtn);
+
+    if (currentUser && u.id !== currentUser.id) {
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "btn-secondary px-2 py-1 text-[11px]";
+      toggleBtn.textContent = u.is_active ? "停用" : "启用";
+      toggleBtn.onclick = async () => {
+        const r = await fetch(`/api/admin/users/${u.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_active: !u.is_active }),
+        });
+        const d = await r.json();
+        adminMessage.style.color = r.ok ? "var(--jade)" : "var(--marker)";
+        adminMessage.textContent = r.ok ? `已${u.is_active ? "停用" : "启用"}「${u.username}」` : (d.detail || "操作失败");
+        if (r.ok) loadAdminUsers();
+      };
+      actions.appendChild(toggleBtn);
+    }
+
+    row.append(info, actions);
+    adminUserList.appendChild(row);
+  }
+}
+
+openAdminBtn.onclick = () => {
+  adminMessage.textContent = "";
+  adminModal.classList.remove("hidden");
+  loadAdminUsers();
+};
+closeAdminBtn.onclick = () => adminModal.classList.add("hidden");
+
+adminCreateUserForm.onsubmit = async (e) => {
+  e.preventDefault();
+  adminMessage.textContent = "";
+  const username = adminNewUsername.value.trim();
+  const password = adminNewPassword.value;
+  const role = adminNewRole.value;
+  const res = await fetch("/api/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password, role }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    adminMessage.style.color = "var(--marker)";
+    adminMessage.textContent = data.detail || "创建失败";
+    return;
+  }
+  adminNewUsername.value = "";
+  adminNewPassword.value = "";
+  adminMessage.style.color = "var(--jade)";
+  adminMessage.textContent = `已创建用户「${data.username}」`;
+  loadAdminUsers();
+};
+
+logoutBtn.onclick = async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  currentUser = null;
+  currentTask = null;
+  allHistoryItems = [];
+  historyList.innerHTML = "";
+  resetVideoPlayer();
+  videoPreviewCard.classList.add("hidden");
+  resultCard.classList.add("hidden");
+  progressCard.classList.add("hidden");
+  setAuthMode("login");
+  syncUserUi();
+};
+
 async function checkHealth() {
   try {
     const res = await fetch("/api/health");
     const data = await res.json();
     canExport = Boolean(data.export_dir);
+    needsBootstrap = Boolean(data.needs_bootstrap);
+    inviteRequired = Boolean(data.invite_required);
     if (Array.isArray(data.video_platforms)) {
       videoPlatforms = new Set(data.video_platforms);
     }
@@ -240,17 +627,15 @@ async function checkHealth() {
     }
     healthBadge.textContent = data.ffmpeg ? "环境就绪" : "缺少 ffmpeg";
     healthBadge.className = data.ffmpeg
-      ? "text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-      : "text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400";
+      ? "hidden sm:inline-block text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+      : "hidden sm:inline-block text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400";
 
-    if (data.auth_required && !data.authenticated) {
-      authGate.classList.remove("hidden");
-      mainWorkspace.classList.add("hidden");
-      return false;
+    currentUser = data.authenticated ? data.user : null;
+    if (!currentUser) {
+      setAuthMode(needsBootstrap ? "register" : "login");
     }
-    authGate.classList.add("hidden");
-    mainWorkspace.classList.remove("hidden");
-    return true;
+    syncUserUi();
+    return Boolean(currentUser);
   } catch {
     healthBadge.textContent = "后端离线";
     return false;
@@ -260,24 +645,44 @@ async function checkHealth() {
 authForm.onsubmit = async (e) => {
   e.preventDefault();
   authError.textContent = "";
+  const username = authUsernameInput.value.trim();
   const password = authPasswordInput.value;
-  const res = await fetch("/api/auth", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
-  });
-  if (!res.ok) {
-    authError.textContent = "口令错误，请重试";
-    return;
+  const invite_code = authInviteInput.value.trim();
+  const isReg = authMode === "register";
+  const endpoint = isReg ? "/api/auth/register" : "/api/auth/login";
+  const payload = isReg ? { username, password, invite_code } : { username, password };
+
+  authSubmitBtn.disabled = true;
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      authError.textContent = data.detail || (isReg ? "注册失败" : "登录失败");
+      return;
+    }
+    authPasswordInput.value = "";
+    authInviteInput.value = "";
+    await checkHealth();
+    await loadHistory();
+    checkUrlQueryParam();
+  } catch {
+    authError.textContent = "网络请求失败，请重试";
+  } finally {
+    authSubmitBtn.disabled = false;
   }
-  authPasswordInput.value = "";
-  await checkHealth();
-  await loadHistory();
-  checkUrlQueryParam();
 };
 
 async function loadHistory() {
   const res = await fetch("/api/tasks");
+  if (res.status === 401) {
+    currentUser = null;
+    syncUserUi();
+    return;
+  }
   if (!res.ok) return;
   allHistoryItems = await res.json();
   renderHistoryList();

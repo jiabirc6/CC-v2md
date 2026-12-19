@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
 from typing import Any
 import uuid
 
 ALLOWED_UPDATE_FIELDS = frozenset({
+    "user_id",
     "url",
     "platform",
     "style",
@@ -37,8 +38,48 @@ class TaskStore:
         with self._connect() as conn:
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'user',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    last_login_at TEXT DEFAULT ''
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_settings (
+                    user_id TEXT PRIMARY KEY,
+                    asr_provider TEXT NOT NULL DEFAULT 'gemini',
+                    llm_base_url TEXT DEFAULT '',
+                    llm_api_key_enc TEXT DEFAULT '',
+                    llm_model TEXT DEFAULT '',
+                    asr_base_url TEXT DEFAULT '',
+                    asr_api_key_enc TEXT DEFAULT '',
+                    asr_model TEXT DEFAULT '',
+                    use_server_default INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
+                    user_id TEXT DEFAULT '',
                     raw_input TEXT NOT NULL,
                     url TEXT NOT NULL,
                     platform TEXT NOT NULL,
@@ -63,6 +104,8 @@ class TaskStore:
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
             }
+            if "user_id" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN user_id TEXT DEFAULT ''")
             if "style" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN style TEXT DEFAULT 'standard'")
             if "video_path" not in cols:
@@ -71,6 +114,224 @@ class TaskStore:
                 conn.execute("ALTER TABLE tasks ADD COLUMN video_quality TEXT DEFAULT ''")
             if "video_size" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN video_size INTEGER")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tasks_user_created ON tasks(user_id, created_at DESC)"
+            )
+
+    # --- Users ---
+
+    def count_users(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def create_user(
+        self, username: str, password_hash: str, role: str = "user"
+    ) -> dict[str, Any]:
+        user_id = uuid.uuid4().hex[:12]
+        now = datetime.now().isoformat(timespec="seconds")
+        clean_name = username.strip()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, username, password_hash, role, is_active, created_at, last_login_at)
+                VALUES (?, ?, ?, ?, 1, ?, '')
+                """,
+                (user_id, clean_name, password_hash, role, now),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO user_settings (user_id, asr_provider, use_server_default, updated_at)
+                VALUES (?, 'gemini', ?, ?)
+                """,
+                (user_id, 1 if role == "admin" else 0, now),
+            )
+        return self.get_user_by_id(user_id)  # type: ignore[return-value]
+
+    def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_user_by_username(self, username: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                (username.strip(),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def touch_user_login(self, user_id: str) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET last_login_at = ? WHERE id = ?", (now, user_id)
+            )
+
+    def update_user(
+        self,
+        user_id: str,
+        *,
+        is_active: bool | None = None,
+        password_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        updates: list[str] = []
+        vals: list[Any] = []
+        if is_active is not None:
+            updates.append("is_active = ?")
+            vals.append(1 if is_active else 0)
+        if password_hash is not None:
+            updates.append("password_hash = ?")
+            vals.append(password_hash)
+        if updates:
+            vals.append(user_id)
+            with self._connect() as conn:
+                conn.execute(f"UPDATE users SET {', '.join(updates)} WHERE id = ?", vals)
+        return self.get_user_by_id(user_id)
+
+    def list_users_with_stats(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT u.id, u.username, u.role, u.is_active, u.created_at, u.last_login_at,
+                       COUNT(t.id) AS task_count
+                FROM users u
+                LEFT JOIN tasks t ON t.user_id = u.id
+                GROUP BY u.id
+                ORDER BY u.created_at ASC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def assign_orphan_tasks_to_user(self, user_id: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE tasks SET user_id = ? WHERE user_id IS NULL OR user_id = ''",
+                (user_id,),
+            )
+        return cur.rowcount
+
+    # --- Sessions ---
+
+    def create_session(self, token_hash: str, user_id: str, ttl_days: int = 30) -> None:
+        now_dt = datetime.now()
+        expires_at = (now_dt + timedelta(days=max(ttl_days, 1))).isoformat(
+            timespec="seconds"
+        )
+        now = now_dt.isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM sessions WHERE expires_at < ?", (now,)
+            )
+            conn.execute(
+                """
+                INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (token_hash, user_id, expires_at, now),
+            )
+
+    def get_session_user(self, token_hash: str) -> dict[str, Any] | None:
+        if not token_hash:
+            return None
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT u.*
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ? AND s.expires_at >= ?
+                """,
+                (token_hash, now),
+            ).fetchone()
+        if not row:
+            return None
+        user = dict(row)
+        if not user.get("is_active"):
+            return None
+        return user
+
+    def delete_session(self, token_hash: str) -> None:
+        if not token_hash:
+            return
+        with self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    def delete_user_sessions(self, user_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    # --- User Settings ---
+
+    def get_user_settings(self, user_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM user_settings WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_user_settings(self, user_id: str, **fields: Any) -> dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        existing = self.get_user_settings(user_id)
+        if existing is None:
+            data = {
+                "asr_provider": "gemini",
+                "llm_base_url": "",
+                "llm_api_key_enc": "",
+                "llm_model": "",
+                "asr_base_url": "",
+                "asr_api_key_enc": "",
+                "asr_model": "",
+                "use_server_default": 0,
+            }
+            data.update(fields)
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO user_settings (
+                        user_id, asr_provider, llm_base_url, llm_api_key_enc, llm_model,
+                        asr_base_url, asr_api_key_enc, asr_model, use_server_default, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        data["asr_provider"],
+                        data["llm_base_url"],
+                        data["llm_api_key_enc"],
+                        data["llm_model"],
+                        data["asr_base_url"],
+                        data["asr_api_key_enc"],
+                        data["asr_model"],
+                        1 if data["use_server_default"] else 0,
+                        now,
+                    ),
+                )
+        else:
+            allowed = {
+                "asr_provider",
+                "llm_base_url",
+                "llm_api_key_enc",
+                "llm_model",
+                "asr_base_url",
+                "asr_api_key_enc",
+                "asr_model",
+                "use_server_default",
+            }
+            updates = {k: v for k, v in fields.items() if k in allowed}
+            if "use_server_default" in updates:
+                updates["use_server_default"] = 1 if updates["use_server_default"] else 0
+            if updates:
+                updates["updated_at"] = now
+                cols = ", ".join(f"{k} = ?" for k in updates)
+                vals = list(updates.values()) + [user_id]
+                with self._connect() as conn:
+                    conn.execute(
+                        f"UPDATE user_settings SET {cols} WHERE user_id = ?", vals
+                    )
+        return self.get_user_settings(user_id)  # type: ignore[return-value]
+
+    # --- Tasks ---
 
     def create_task(
         self,
@@ -80,16 +341,28 @@ class TaskStore:
         style: str = "standard",
         status: str = "pending",
         stage_message: str = "等待处理",
+        user_id: str = "",
     ) -> str:
         task_id = uuid.uuid4().hex[:12]
         now = datetime.now().isoformat(timespec="seconds")
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO tasks (id, raw_input, url, platform, style, status, stage_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tasks (id, user_id, raw_input, url, platform, style, status, stage_message, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (task_id, raw_input, url, platform, style, status, stage_message, now, now),
+                (
+                    task_id,
+                    user_id,
+                    raw_input,
+                    url,
+                    platform,
+                    style,
+                    status,
+                    stage_message,
+                    now,
+                    now,
+                ),
             )
         return task_id
 
@@ -110,18 +383,33 @@ class TaskStore:
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return dict(row) if row else None
 
-    def list_tasks(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_tasks(
+        self, limit: int = 50, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT id, url, platform, style, title, author, duration, status, stage_message,
-                       video_path, video_quality, video_size, created_at, updated_at
-                FROM tasks
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
+            if user_id is None:
+                rows = conn.execute(
+                    """
+                    SELECT id, user_id, url, platform, style, title, author, duration, status, stage_message,
+                           video_path, video_quality, video_size, created_at, updated_at
+                    FROM tasks
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, user_id, url, platform, style, title, author, duration, status, stage_message,
+                           video_path, video_quality, video_size, created_at, updated_at
+                    FROM tasks
+                    WHERE user_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (user_id, limit),
+                ).fetchall()
         return [dict(r) for r in rows]
 
     def delete_task(self, task_id: str) -> bool:

@@ -258,3 +258,34 @@ body::before {
   margin: 0 auto;
   background: #000;
 }
+
+.auth-tab {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.8rem;
+  border-radius: 0.45rem;
+  color: var(--muted-fg);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.auth-tab.active {
+  background: var(--card);
+  color: var(--marker);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgb(24 22 18 / 8%);
+}
+
+.ink-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgb(16 15 12 / 48%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.ink-modal-backdrop.hidden {
+  display: none;
+}

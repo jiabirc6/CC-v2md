@@ -1,14 +1,26 @@
 import asyncio
 from contextlib import asynccontextmanager
-import hashlib
 import hmac
 from pathlib import Path
+import re
 from urllib.parse import quote
+import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.auth.security import (
+    SecretBox,
+    hash_password,
+    hash_session_token,
+    load_or_create_secret_key,
+    mask_api_key,
+    new_session_token,
+    parse_invite_codes,
+    validate_public_base_url,
+    verify_password,
+)
 from app.config import Settings, get_settings
 from app.extractor.url_parser import parse_video_input
 from app.extractor.video_fetcher import (
@@ -18,15 +30,23 @@ from app.extractor.video_fetcher import (
     normalize_quality,
     prune_video_cache,
 )
-from app.pipeline.runner import PipelineRunner
+from app.pipeline.runner import (
+    DEFAULT_ASR_BASE_URL,
+    DEFAULT_ASR_MODEL,
+    DEFAULT_GEMINI_BASE_URL,
+    DEFAULT_GEMINI_MODEL,
+    PipelineRunner,
+    has_usable_api_config,
+)
 from app.storage.db import TaskStore
 from app.storage.exporter import export_markdown_to_dir
 from app.summarizer.markdown_builder import sanitize_filename
 from app.transcriber.audio import check_ffmpeg
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-AUTH_COOKIE_NAME = "cc_v2md_token"
+SESSION_COOKIE_NAME = "cc_v2md_session"
 VALID_STYLES = frozenset({"standard", "ai_feed", "polish", "transcript_only"})
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{2,32}$")
 
 
 class CreateTaskRequest(BaseModel):
@@ -38,8 +58,39 @@ class ResummarizeRequest(BaseModel):
     style: str = "standard"
 
 
-class AuthRequest(BaseModel):
+class RegisterRequest(BaseModel):
+    username: str
     password: str
+    invite_code: str = ""
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class UserSettingsRequest(BaseModel):
+    asr_provider: str = "gemini"
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    asr_base_url: str = ""
+    asr_api_key: str = ""
+    asr_model: str = ""
+    clear_llm_key: bool = False
+    clear_asr_key: bool = False
+    use_server_default: bool = False
+
+
+class AdminCreateUserRequest(BaseModel):
+    username: str
+    password: str
+    role: str = "user"
+
+
+class AdminUpdateUserRequest(BaseModel):
+    is_active: bool | None = None
+    new_password: str | None = None
 
 
 class VideoResolveRequest(BaseModel):
@@ -55,8 +106,47 @@ class TranscribeRequest(BaseModel):
     style: str = "standard"
 
 
-def _make_auth_token(password: str) -> str:
-    return hashlib.sha256(f"cc-v2md:{password}".encode("utf-8")).hexdigest()
+def _public_user(user: dict, configured: bool = False) -> dict:
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "role": user["role"],
+        "is_active": bool(user["is_active"]),
+        "created_at": user.get("created_at") or "",
+        "last_login_at": user.get("last_login_at") or "",
+        "configured": configured,
+    }
+
+
+def _masked_settings(
+    user: dict,
+    raw_settings: dict | None,
+    secret_box: SecretBox,
+    base_settings: Settings,
+) -> dict:
+    raw = raw_settings or {}
+    llm_key = secret_box.decrypt(raw.get("llm_api_key_enc") or "")
+    asr_key = secret_box.decrypt(raw.get("asr_api_key_enc") or "")
+    provider = (raw.get("asr_provider") or "gemini").strip().lower()
+    if provider not in ("gemini", "api"):
+        provider = "gemini"
+    use_default = bool(raw.get("use_server_default")) if user.get("role") == "admin" else False
+    configured = has_usable_api_config(base_settings, user, raw_settings, secret_box)
+    return {
+        "asr_provider": provider,
+        "llm_base_url": raw.get("llm_base_url") or (DEFAULT_GEMINI_BASE_URL if provider == "gemini" else ""),
+        "llm_model": raw.get("llm_model") or (DEFAULT_GEMINI_MODEL if provider == "gemini" else ""),
+        "has_llm_api_key": bool(llm_key),
+        "llm_api_key_masked": mask_api_key(llm_key),
+        "asr_base_url": raw.get("asr_base_url") or DEFAULT_ASR_BASE_URL,
+        "asr_model": raw.get("asr_model") or DEFAULT_ASR_MODEL,
+        "has_asr_api_key": bool(asr_key),
+        "asr_api_key_masked": mask_api_key(asr_key),
+        "use_server_default": use_default,
+        "can_use_server_default": user.get("role") == "admin" and bool(base_settings.llm_api_key or base_settings.asr_api_key),
+        "configured": configured,
+        "updated_at": raw.get("updated_at") or "",
+    }
 
 
 def create_app(
@@ -67,8 +157,21 @@ def create_app(
     cfg = settings or get_settings()
     cfg.ensure_dirs()
     store = TaskStore(cfg.db_path)
-    runner = PipelineRunner(cfg, store)
+    master_key = load_or_create_secret_key(cfg.secret_key, cfg.data_dir)
+    secret_box = SecretBox(master_key)
+    runner = PipelineRunner(cfg, store, secret_box=secret_box)
     fetcher = video_fetcher or VideoFetcher(cfg)
+    invite_codes = parse_invite_codes(cfg.invite_code)
+
+    # Bootstrap initial admin account from .env if no users exist yet
+    initial_admin_pw = cfg.admin_password or cfg.access_password
+    if store.count_users() == 0 and initial_admin_pw:
+        admin_user = store.create_user(
+            username=cfg.admin_username or "admin",
+            password_hash=hash_password(initial_admin_pw),
+            role="admin",
+        )
+        store.assign_orphan_tasks_to_user(admin_user["id"])
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -106,92 +209,348 @@ def create_app(
 
     app = FastAPI(title="cc-v2md", lifespan=lifespan)
 
-    def _is_authenticated(request: Request) -> bool:
-        if not cfg.access_password:
-            return True
-        expected = _make_auth_token(cfg.access_password)
-        token = request.cookies.get(AUTH_COOKIE_NAME) or ""
-        return bool(token) and hmac.compare_digest(token, expected)
+    def _get_optional_user(request: Request) -> dict | None:
+        raw_token = request.cookies.get(SESSION_COOKIE_NAME) or ""
+        if not raw_token:
+            return None
+        return store.get_session_user(hash_session_token(raw_token))
 
-    def require_auth(request: Request) -> None:
-        if not _is_authenticated(request):
-            raise HTTPException(status_code=401, detail="需要访问口令")
+    def require_user(request: Request) -> dict:
+        user = _get_optional_user(request)
+        if not user:
+            raise HTTPException(status_code=401, detail="请先登录")
+        return user
+
+    def require_admin(user: dict = Depends(require_user)) -> dict:
+        if user.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="需要管理员权限")
+        return user
+
+    def _get_owned_task(task_id: str, user: dict) -> dict:
+        task = store.get_task(task_id)
+        if not task or (task.get("user_id") or "") != user["id"]:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        return task
+
+    def _issue_session(response: Response, user: dict) -> None:
+        raw_token, token_hash = new_session_token()
+        store.create_session(token_hash, user["id"], ttl_days=cfg.session_ttl_days)
+        store.touch_user_login(user["id"])
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=raw_token,
+            httponly=True,
+            samesite="lax",
+            max_age=max(cfg.session_ttl_days, 1) * 24 * 3600,
+        )
+
+    def _user_configured(user: dict) -> bool:
+        user_settings = store.get_user_settings(user["id"])
+        return has_usable_api_config(cfg, user, user_settings, secret_box)
+
+    def _validate_username_password(username: str, password: str) -> tuple[str, str]:
+        clean = (username or "").strip()
+        if not USERNAME_RE.match(clean):
+            raise HTTPException(
+                status_code=400,
+                detail="用户名需为 2-32 位字母、数字、中文、下划线或连字符",
+            )
+        if len(password or "") < 6:
+            raise HTTPException(status_code=400, detail="密码长度至少 6 位")
+        return clean, password
 
     @app.get("/api/health")
     async def health(request: Request):
+        user = _get_optional_user(request)
+        needs_bootstrap = store.count_users() == 0
         return {
             "status": "ok",
             "ffmpeg": check_ffmpeg(),
             "export_dir": cfg.export_dir,
-            "auth_required": bool(cfg.access_password),
-            "authenticated": _is_authenticated(request),
+            "auth_required": True,
+            "authenticated": bool(user),
+            "needs_bootstrap": needs_bootstrap,
+            "invite_required": not needs_bootstrap,
+            "registration_open": needs_bootstrap or bool(invite_codes),
+            "user": _public_user(user, configured=_user_configured(user)) if user else None,
             "video_platforms": sorted(VIDEO_SUPPORTED_PLATFORMS),
             "default_video_quality": normalize_quality(cfg.default_video_quality),
             "video_cache_max_mb": cfg.video_cache_max_mb,
             "video_cache_ttl_days": cfg.video_cache_ttl_days,
         }
 
-    @app.post("/api/auth")
-    async def authenticate(req: AuthRequest, response: Response):
-        if not cfg.access_password:
-            return {"ok": True}
-        if not hmac.compare_digest(req.password, cfg.access_password):
-            raise HTTPException(status_code=401, detail="访问口令错误")
-        response.set_cookie(
-            key=AUTH_COOKIE_NAME,
-            value=_make_auth_token(cfg.access_password),
-            httponly=True,
-            samesite="lax",
-            max_age=30 * 24 * 3600,
+    # --- Auth APIs ---
+
+    @app.post("/api/auth/register", status_code=201)
+    async def register(req: RegisterRequest, response: Response):
+        username, password = _validate_username_password(req.username, req.password)
+        is_first_user = store.count_users() == 0
+        if not is_first_user:
+            if not invite_codes:
+                raise HTTPException(
+                    status_code=403, detail="当前未开启邀请码注册，请联系管理员"
+                )
+            submitted_code = (req.invite_code or "").strip()
+            if not submitted_code or not any(
+                hmac.compare_digest(submitted_code, c) for c in invite_codes
+            ):
+                raise HTTPException(status_code=403, detail="邀请码无效")
+
+        if store.get_user_by_username(username):
+            raise HTTPException(status_code=409, detail="该用户名已被注册")
+
+        role = "admin" if is_first_user else "user"
+        user = store.create_user(
+            username=username,
+            password_hash=hash_password(password),
+            role=role,
         )
+        if is_first_user:
+            store.assign_orphan_tasks_to_user(user["id"])
+        _issue_session(response, user)
+        return {"ok": True, "user": _public_user(user, configured=_user_configured(user))}
+
+    @app.post("/api/auth/login")
+    async def login(req: LoginRequest, response: Response):
+        user = store.get_user_by_username(req.username or "")
+        if not user or not verify_password(req.password or "", user["password_hash"]):
+            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        if not user.get("is_active"):
+            raise HTTPException(status_code=403, detail="该账号已被停用，请联系管理员")
+        _issue_session(response, user)
+        return {"ok": True, "user": _public_user(user, configured=_user_configured(user))}
+
+    @app.post("/api/auth/logout")
+    async def logout(request: Request, response: Response):
+        raw_token = request.cookies.get(SESSION_COOKIE_NAME) or ""
+        if raw_token:
+            store.delete_session(hash_session_token(raw_token))
+        response.delete_cookie(SESSION_COOKIE_NAME)
         return {"ok": True}
 
-    @app.post("/api/tasks", status_code=201, dependencies=[Depends(require_auth)])
-    async def create_task(req: CreateTaskRequest):
+    @app.get("/api/auth/me")
+    async def auth_me(user: dict = Depends(require_user)):
+        return _public_user(user, configured=_user_configured(user))
+
+    # --- Per-user Settings APIs ---
+
+    @app.get("/api/user/settings")
+    async def get_user_settings_api(user: dict = Depends(require_user)):
+        raw = store.get_user_settings(user["id"])
+        return _masked_settings(user, raw, secret_box, cfg)
+
+    @app.put("/api/user/settings")
+    async def update_user_settings_api(
+        req: UserSettingsRequest, user: dict = Depends(require_user)
+    ):
+        provider = (req.asr_provider or "gemini").strip().lower()
+        if provider not in ("gemini", "api"):
+            raise HTTPException(status_code=400, detail="不支持的模型模式")
+
+        try:
+            llm_base_url = validate_public_base_url(req.llm_base_url)
+            asr_base_url = validate_public_base_url(req.asr_base_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        existing = store.get_user_settings(user["id"]) or {}
+        llm_key_enc = existing.get("llm_api_key_enc") or ""
+        asr_key_enc = existing.get("asr_api_key_enc") or ""
+
+        if req.clear_llm_key:
+            llm_key_enc = ""
+        elif req.llm_api_key.strip():
+            llm_key_enc = secret_box.encrypt(req.llm_api_key.strip())
+
+        if req.clear_asr_key:
+            asr_key_enc = ""
+        elif req.asr_api_key.strip():
+            asr_key_enc = secret_box.encrypt(req.asr_api_key.strip())
+
+        use_default = bool(req.use_server_default) if user.get("role") == "admin" else False
+
+        updated = store.upsert_user_settings(
+            user["id"],
+            asr_provider=provider,
+            llm_base_url=llm_base_url,
+            llm_api_key_enc=llm_key_enc,
+            llm_model=req.llm_model.strip(),
+            asr_base_url=asr_base_url,
+            asr_api_key_enc=asr_key_enc,
+            asr_model=req.asr_model.strip(),
+            use_server_default=use_default,
+        )
+        return _masked_settings(user, updated, secret_box, cfg)
+
+    @app.post("/api/user/settings/test")
+    async def test_user_settings_api(
+        req: UserSettingsRequest, user: dict = Depends(require_user)
+    ):
+        existing = store.get_user_settings(user["id"]) or {}
+        provider = (req.asr_provider or existing.get("asr_provider") or "gemini").strip().lower()
+
+        if user.get("role") == "admin" and req.use_server_default:
+            llm_base = cfg.llm_base_url
+            llm_key = cfg.llm_api_key
+            llm_model = cfg.llm_model
+        else:
+            try:
+                llm_base = validate_public_base_url(
+                    req.llm_base_url or existing.get("llm_base_url") or (DEFAULT_GEMINI_BASE_URL if provider == "gemini" else "")
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            llm_key = req.llm_api_key.strip() or secret_box.decrypt(
+                existing.get("llm_api_key_enc") or ""
+            )
+            llm_model = req.llm_model.strip() or existing.get("llm_model") or (DEFAULT_GEMINI_MODEL if provider == "gemini" else "")
+
+        if not llm_base or not llm_key or not llm_model:
+            raise HTTPException(status_code=400, detail="请填写完整的 Base URL、API Key 和模型名")
+
+        endpoint = f"{llm_base.rstrip('/')}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {llm_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": llm_model,
+            "messages": [{"role": "user", "content": "回复 OK"}],
+            "max_tokens": 8,
+            "temperature": 0,
+        }
+        proxy = cfg.proxy_url if cfg.llm_use_proxy else None
+        client_kwargs: dict = {"timeout": 20.0, "headers": headers}
+        if proxy:
+            client_kwargs["proxy"] = proxy
+        try:
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                resp = await client.post(endpoint, json=payload)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=400, detail=f"连接失败：{exc}") from exc
+
+        if resp.status_code >= 400:
+            raise HTTPException(
+                status_code=400,
+                detail=f"接口返回错误 ({resp.status_code})：{resp.text[:240]}",
+            )
+        return {"ok": True, "message": f"连接成功！模型 {llm_model} 可用。"}
+
+    # --- Admin APIs ---
+
+    @app.get("/api/admin/users")
+    async def admin_list_users(_admin: dict = Depends(require_admin)):
+        users = store.list_users_with_stats()
+        return [
+            {
+                "id": u["id"],
+                "username": u["username"],
+                "role": u["role"],
+                "is_active": bool(u["is_active"]),
+                "task_count": int(u.get("task_count") or 0),
+                "created_at": u.get("created_at") or "",
+                "last_login_at": u.get("last_login_at") or "",
+            }
+            for u in users
+        ]
+
+    @app.post("/api/admin/users", status_code=201)
+    async def admin_create_user(
+        req: AdminCreateUserRequest, _admin: dict = Depends(require_admin)
+    ):
+        username, password = _validate_username_password(req.username, req.password)
+        if store.get_user_by_username(username):
+            raise HTTPException(status_code=409, detail="该用户名已存在")
+        role = "admin" if req.role == "admin" else "user"
+        created = store.create_user(
+            username=username, password_hash=hash_password(password), role=role
+        )
+        return _public_user(created, configured=_user_configured(created))
+
+    @app.patch("/api/admin/users/{user_id}")
+    async def admin_update_user(
+        user_id: str,
+        req: AdminUpdateUserRequest,
+        admin: dict = Depends(require_admin),
+    ):
+        target = store.get_user_by_id(user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        if req.is_active is False and user_id == admin["id"]:
+            raise HTTPException(status_code=400, detail="不能停用当前登录的管理员账号")
+
+        pw_hash: str | None = None
+        if req.new_password is not None and req.new_password != "":
+            if len(req.new_password) < 6:
+                raise HTTPException(status_code=400, detail="新密码长度至少 6 位")
+            pw_hash = hash_password(req.new_password)
+
+        updated = store.update_user(
+            user_id, is_active=req.is_active, password_hash=pw_hash
+        )
+        if req.is_active is False or pw_hash is not None:
+            store.delete_user_sessions(user_id)
+        return _public_user(updated, configured=_user_configured(updated))  # type: ignore[arg-type]
+
+    # --- Tasks & Video APIs (per-user isolated) ---
+
+    @app.post("/api/tasks", status_code=201)
+    async def create_task(req: CreateTaskRequest, user: dict = Depends(require_user)):
+        if not _user_configured(user):
+            raise HTTPException(
+                status_code=400,
+                detail="请先在右上角「模型配置」中填写你自己的 API Key",
+            )
         try:
             parsed = parse_video_input(req.input)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         style = req.style if req.style in VALID_STYLES else "standard"
-        task_id = store.create_task(req.input, parsed.url, parsed.platform, style=style)
+        task_id = store.create_task(
+            req.input, parsed.url, parsed.platform, style=style, user_id=user["id"]
+        )
         if start_background_tasks:
             asyncio.create_task(runner.run_task(task_id))
         return store.get_task(task_id)
 
-    @app.get("/api/tasks", dependencies=[Depends(require_auth)])
-    async def list_tasks():
-        return store.list_tasks()
+    @app.get("/api/tasks")
+    async def list_tasks(user: dict = Depends(require_user)):
+        return store.list_tasks(user_id=user["id"])
 
-    @app.get("/api/tasks/{task_id}", dependencies=[Depends(require_auth)])
-    async def get_task(task_id: str):
-        task = store.get_task(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="任务不存在")
-        return task
+    @app.get("/api/tasks/{task_id}")
+    async def get_task(task_id: str, user: dict = Depends(require_user)):
+        return _get_owned_task(task_id, user)
 
-    @app.get("/api/tasks/{task_id}/events", dependencies=[Depends(require_auth)])
-    async def task_events(task_id: str):
-        if not store.get_task(task_id):
-            raise HTTPException(status_code=404, detail="任务不存在")
+    @app.get("/api/tasks/{task_id}/events")
+    async def task_events(task_id: str, user: dict = Depends(require_user)):
+        _get_owned_task(task_id, user)
         return StreamingResponse(
             runner.subscribe(task_id), media_type="text/event-stream"
         )
 
-    @app.post("/api/tasks/{task_id}/resummarize", dependencies=[Depends(require_auth)])
+    @app.post("/api/tasks/{task_id}/resummarize")
     async def resummarize(
-        task_id: str, req: ResummarizeRequest | None = Body(default=None)
+        task_id: str,
+        req: ResummarizeRequest | None = Body(default=None),
+        user: dict = Depends(require_user),
     ):
+        _get_owned_task(task_id, user)
+        if not _user_configured(user):
+            raise HTTPException(
+                status_code=400,
+                detail="请先在右上角「模型配置」中填写你自己的 API Key",
+            )
         style = req.style if (req and req.style in VALID_STYLES) else "standard"
         try:
             return await runner.resummarize_task(task_id, style=style)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/tasks/{task_id}/export", dependencies=[Depends(require_auth)])
-    async def export_task(task_id: str):
-        task = store.get_task(task_id)
-        if not task or not task.get("markdown"):
+    @app.post("/api/tasks/{task_id}/export")
+    async def export_task(task_id: str, user: dict = Depends(require_user)):
+        task = _get_owned_task(task_id, user)
+        if not task.get("markdown"):
             raise HTTPException(status_code=400, detail="无可导出的 Markdown 内容")
         if not cfg.export_dir:
             raise HTTPException(status_code=400, detail="未在 .env 中配置 EXPORT_DIR")
@@ -200,8 +559,8 @@ def create_app(
         )
         return {"exported_path": str(path)}
 
-    @app.post("/api/video/resolve", status_code=201, dependencies=[Depends(require_auth)])
-    async def resolve_video(req: VideoResolveRequest):
+    @app.post("/api/video/resolve", status_code=201)
+    async def resolve_video(req: VideoResolveRequest, user: dict = Depends(require_user)):
         try:
             parsed = parse_video_input(req.input)
         except ValueError as exc:
@@ -219,17 +578,18 @@ def create_app(
             style="standard",
             status="video_only",
             stage_message="仅视频模式（按需加载）",
+            user_id=user["id"],
         )
         store.update_task(task_id, video_quality=quality)
         return store.get_task(task_id)
 
-    @app.post("/api/tasks/{task_id}/video/prepare", dependencies=[Depends(require_auth)])
+    @app.post("/api/tasks/{task_id}/video/prepare")
     async def prepare_video(
-        task_id: str, req: VideoPrepareRequest | None = Body(default=None)
+        task_id: str,
+        req: VideoPrepareRequest | None = Body(default=None),
+        user: dict = Depends(require_user),
     ):
-        task = store.get_task(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="任务不存在")
+        task = _get_owned_task(task_id, user)
         if task["platform"] not in VIDEO_SUPPORTED_PLATFORMS:
             raise HTTPException(
                 status_code=400,
@@ -275,11 +635,13 @@ def create_app(
             "task": updated,
         }
 
-    @app.get("/api/tasks/{task_id}/video/stream", dependencies=[Depends(require_auth)])
-    async def stream_video(task_id: str, quality: str | None = Query(default=None)):
-        task = store.get_task(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="任务不存在")
+    @app.get("/api/tasks/{task_id}/video/stream")
+    async def stream_video(
+        task_id: str,
+        quality: str | None = Query(default=None),
+        user: dict = Depends(require_user),
+    ):
+        task = _get_owned_task(task_id, user)
         if task["platform"] not in VIDEO_SUPPORTED_PLATFORMS:
             raise HTTPException(
                 status_code=400,
@@ -293,11 +655,13 @@ def create_app(
             raise HTTPException(status_code=404, detail="视频尚未加载，请先点击加载视频")
         return FileResponse(path=path, media_type="video/mp4")
 
-    @app.get("/api/tasks/{task_id}/video/download", dependencies=[Depends(require_auth)])
-    async def download_video(task_id: str, quality: str | None = Query(default=None)):
-        task = store.get_task(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="任务不存在")
+    @app.get("/api/tasks/{task_id}/video/download")
+    async def download_video(
+        task_id: str,
+        quality: str | None = Query(default=None),
+        user: dict = Depends(require_user),
+    ):
+        task = _get_owned_task(task_id, user)
         if task["platform"] not in VIDEO_SUPPORTED_PLATFORMS:
             raise HTTPException(
                 status_code=400,
@@ -340,13 +704,18 @@ def create_app(
         }
         return FileResponse(path=path, media_type="video/mp4", headers=headers)
 
-    @app.post("/api/tasks/{task_id}/transcribe", dependencies=[Depends(require_auth)])
+    @app.post("/api/tasks/{task_id}/transcribe")
     async def transcribe_existing_task(
-        task_id: str, req: TranscribeRequest | None = Body(default=None)
+        task_id: str,
+        req: TranscribeRequest | None = Body(default=None),
+        user: dict = Depends(require_user),
     ):
-        task = store.get_task(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="任务不存在")
+        task = _get_owned_task(task_id, user)
+        if not _user_configured(user):
+            raise HTTPException(
+                status_code=400,
+                detail="请先在右上角「模型配置」中填写你自己的 API Key",
+            )
         style = (
             req.style if (req and req.style in VALID_STYLES) else (task.get("style") or "standard")
         )
@@ -361,8 +730,9 @@ def create_app(
             asyncio.create_task(runner.run_task(task_id))
         return store.get_task(task_id)
 
-    @app.delete("/api/tasks/{task_id}", dependencies=[Depends(require_auth)])
-    async def delete_task(task_id: str):
+    @app.delete("/api/tasks/{task_id}")
+    async def delete_task(task_id: str, user: dict = Depends(require_user)):
+        _get_owned_task(task_id, user)
         if not store.delete_task(task_id):
             raise HTTPException(status_code=404, detail="任务不存在")
         delete_task_videos(cfg.video_dir, task_id)

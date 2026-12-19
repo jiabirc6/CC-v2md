@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     export_dir: str = ""
     auto_export: bool = False
     access_password: str = ""
+    invite_code: str = ""
+    admin_username: str = "admin"
+    admin_password: str = ""
+    secret_key: str = ""
+    session_ttl_days: int = 30
     video_cache_max_mb: int = 2048
     video_cache_ttl_days: int = 15
     default_video_quality: str = "720p"
