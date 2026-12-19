@@ -58,6 +58,10 @@ const adminNewPassword = document.getElementById("adminNewPassword");
 const adminNewRole = document.getElementById("adminNewRole");
 const adminMessage = document.getElementById("adminMessage");
 const adminUserList = document.getElementById("adminUserList");
+const regModeBadge = document.getElementById("regModeBadge");
+const toggleRegModeBtn = document.getElementById("toggleRegModeBtn");
+const generateInviteBtn = document.getElementById("generateInviteBtn");
+const inviteCodeList = document.getElementById("inviteCodeList");
 
 const urlInput = document.getElementById("urlInput");
 const pasteBtn = document.getElementById("pasteBtn");
@@ -485,6 +489,134 @@ saveSettingsBtn.onclick = async () => {
 };
 
 // --- Admin Modal ---
+let currentRegMode = "invite";
+
+function renderRegistrationState(data) {
+  currentRegMode = data.mode === "open" ? "open" : "invite";
+  const isOpen = currentRegMode === "open";
+  regModeBadge.textContent = isOpen ? "自由注册（开放中）" : "邀请码注册";
+  regModeBadge.className = isOpen
+    ? "px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+    : "px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-400";
+  toggleRegModeBtn.textContent = isOpen ? "切换为邀请码注册" : "切换为自由注册";
+
+  const codes = data.invite_codes || [];
+  if (!codes.length) {
+    inviteCodeList.innerHTML = `<p class="text-[11px] py-1" style="color: var(--muted-fg);">${
+      data.env_invite_configured
+        ? "当前仅配置了 .env 固定邀请码，可点击右上角一键生成一次性邀请码。"
+        : "暂无邀请码，点击右上角「+ 一键生成邀请码」。"
+    }</p>`;
+    return;
+  }
+  inviteCodeList.innerHTML = "";
+  for (const item of codes) {
+    const row = document.createElement("div");
+    row.className = "flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs";
+    row.style.background = "var(--card)";
+    row.style.border = "1px solid var(--border)";
+
+    const left = document.createElement("div");
+    left.className = "flex flex-wrap items-center gap-2";
+    const codeEl = document.createElement("code");
+    codeEl.className = "font-mono-ink font-semibold text-xs";
+    codeEl.textContent = item.code;
+    const isAvailable = Boolean(item.is_active) && !item.used_by;
+    const st = document.createElement("span");
+    st.className = isAvailable
+      ? "px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+      : "px-1.5 py-0.5 rounded text-[10px] ink-badge";
+    st.textContent = isAvailable ? "可使用" : `已使用 · ${item.used_by || ""}`;
+    left.append(codeEl, st);
+
+    const right = document.createElement("div");
+    right.className = "flex items-center gap-1.5";
+    if (isAvailable) {
+      const copyInviteBtn = document.createElement("button");
+      copyInviteBtn.type = "button";
+      copyInviteBtn.className = "btn-secondary px-2 py-0.5 text-[11px]";
+      copyInviteBtn.textContent = "复制";
+      copyInviteBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(item.code);
+          copyInviteBtn.textContent = "已复制";
+          setTimeout(() => (copyInviteBtn.textContent = "复制"), 1400);
+        } catch {
+          prompt("请手动复制邀请码：", item.code);
+        }
+      };
+      right.appendChild(copyInviteBtn);
+    }
+    const delInviteBtn = document.createElement("button");
+    delInviteBtn.type = "button";
+    delInviteBtn.className = "text-xs px-1.5 hover:opacity-75";
+    delInviteBtn.style.color = "var(--muted-fg)";
+    delInviteBtn.title = "删除邀请码";
+    delInviteBtn.textContent = "✕";
+    delInviteBtn.onclick = async () => {
+      const r = await fetch(`/api/admin/invites/${encodeURIComponent(item.code)}`, { method: "DELETE" });
+      if (r.ok) loadAdminRegistration();
+    };
+    right.appendChild(delInviteBtn);
+
+    row.append(left, right);
+    inviteCodeList.appendChild(row);
+  }
+}
+
+async function loadAdminRegistration() {
+  const res = await fetch("/api/admin/registration");
+  if (!res.ok) return;
+  renderRegistrationState(await res.json());
+}
+
+toggleRegModeBtn.onclick = async () => {
+  const nextMode = currentRegMode === "open" ? "invite" : "open";
+  toggleRegModeBtn.disabled = true;
+  try {
+    const res = await fetch("/api/admin/registration", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: nextMode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      adminMessage.style.color = "var(--marker)";
+      adminMessage.textContent = data.detail || "切换失败";
+      return;
+    }
+    renderRegistrationState(data);
+    adminMessage.style.color = "var(--jade)";
+    adminMessage.textContent = nextMode === "open" ? "已切换为「自由注册」，任何人均可直接注册" : "已切换为「邀请码注册」";
+  } finally {
+    toggleRegModeBtn.disabled = false;
+  }
+};
+
+generateInviteBtn.onclick = async () => {
+  generateInviteBtn.disabled = true;
+  try {
+    const res = await fetch("/api/admin/invites", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      adminMessage.style.color = "var(--marker)";
+      adminMessage.textContent = data.detail || "生成邀请码失败";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(data.code);
+      adminMessage.style.color = "var(--jade)";
+      adminMessage.textContent = `已生成并复制邀请码：${data.code}`;
+    } catch {
+      adminMessage.style.color = "var(--jade)";
+      adminMessage.textContent = `已生成邀请码：${data.code}`;
+    }
+    await loadAdminRegistration();
+  } finally {
+    generateInviteBtn.disabled = false;
+  }
+};
+
 async function loadAdminUsers() {
   const res = await fetch("/api/admin/users");
   if (!res.ok) {
@@ -569,6 +701,7 @@ async function loadAdminUsers() {
 openAdminBtn.onclick = () => {
   adminMessage.textContent = "";
   adminModal.classList.remove("hidden");
+  loadAdminRegistration();
   loadAdminUsers();
 };
 closeAdminBtn.onclick = () => adminModal.classList.add("hidden");

@@ -163,3 +163,93 @@ def test_multiuser_invite_byok_isolation_and_admin(tmp_path: Path):
     )
     assert disable_resp.status_code == 200
     assert alice_client.get("/api/tasks").status_code == 401
+
+
+def test_admin_registration_mode_toggle_and_invite_codes(tmp_path: Path):
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        temp_dir=tmp_path / "tmp",
+        admin_username="admin",
+        admin_password="admin-password",
+    )
+    app = create_app(settings=settings, start_background_tasks=False)
+    admin_client = TestClient(app)
+    assert (
+        admin_client.post(
+            "/api/auth/login", json={"username": "admin", "password": "admin-password"}
+        ).status_code
+        == 200
+    )
+
+    # Default mode is invite
+    reg_info = admin_client.get("/api/admin/registration").json()
+    assert reg_info["mode"] == "invite"
+
+    # Generate one-time invite code
+    gen = admin_client.post("/api/admin/invites")
+    assert gen.status_code == 201
+    code = gen.json()["code"]
+    assert code.startswith("MEI-")
+
+    # Bob registers with generated code -> succeeds
+    bob_client = TestClient(app)
+    assert (
+        bob_client.post(
+            "/api/auth/register",
+            json={"username": "bob", "password": "bob-password", "invite_code": code},
+        ).status_code
+        == 201
+    )
+    # Non-admin cannot access registration/invite admin APIs
+    assert bob_client.get("/api/admin/registration").status_code == 403
+    assert bob_client.post("/api/admin/invites").status_code == 403
+
+    # Reusing single-use code fails
+    reuse_client = TestClient(app)
+    assert (
+        reuse_client.post(
+            "/api/auth/register",
+            json={"username": "eve", "password": "eve-password", "invite_code": code},
+        ).status_code
+        == 403
+    )
+    codes = admin_client.get("/api/admin/registration").json()["invite_codes"]
+    assert codes[0]["used_by"] == "bob"
+
+    # Toggle to open registration -> Charlie registers without invite code
+    assert (
+        admin_client.put("/api/admin/registration", json={"mode": "open"}).status_code
+        == 200
+    )
+    health_open = TestClient(app).get("/api/health").json()
+    assert health_open["registration_mode"] == "open"
+    assert health_open["invite_required"] is False
+
+    charlie_client = TestClient(app)
+    assert (
+        charlie_client.post(
+            "/api/auth/register",
+            json={"username": "charlie", "password": "charlie-password"},
+        ).status_code
+        == 201
+    )
+
+    # Toggle back to invite mode -> Dave without code is rejected
+    assert (
+        admin_client.put("/api/admin/registration", json={"mode": "invite"}).status_code
+        == 200
+    )
+    assert (
+        TestClient(app)
+        .post(
+            "/api/auth/register",
+            json={"username": "dave", "password": "dave-password"},
+        )
+        .status_code
+        == 403
+    )
+
+    # Generate and delete an unused invite code
+    gen2 = admin_client.post("/api/admin/invites").json()["code"]
+    assert admin_client.delete(f"/api/admin/invites/{gen2}").status_code == 200

@@ -77,6 +77,27 @@ class TaskStore:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS invite_codes (
+                    code TEXT PRIMARY KEY,
+                    created_by TEXT DEFAULT '',
+                    used_by TEXT DEFAULT '',
+                    used_at TEXT DEFAULT '',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
                     user_id TEXT DEFAULT '',
@@ -330,6 +351,85 @@ class TaskStore:
                         f"UPDATE user_settings SET {cols} WHERE user_id = ?", vals
                     )
         return self.get_user_settings(user_id)  # type: ignore[return-value]
+
+    # --- App Settings & Invite Codes ---
+
+    def get_app_setting(self, key: str, default: str = "") -> str:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = ?", (key,)
+            ).fetchone()
+        return str(row["value"]) if row else default
+
+    def set_app_setting(self, key: str, value: str) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (key, value, now),
+            )
+
+    def create_invite_code(self, code: str, created_by: str = "") -> dict[str, Any]:
+        clean = code.strip().upper()
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO invite_codes (code, created_by, used_by, used_at, is_active, created_at)
+                VALUES (?, ?, '', '', 1, ?)
+                """,
+                (clean, created_by, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM invite_codes WHERE code = ?", (clean,)
+            ).fetchone()
+        return dict(row)
+
+    def list_invite_codes(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT code, created_by, used_by, used_at, is_active, created_at
+                FROM invite_codes
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def has_available_invite_code(self) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM invite_codes WHERE is_active = 1 AND (used_by IS NULL OR used_by = '') LIMIT 1"
+            ).fetchone()
+        return row is not None
+
+    def consume_invite_code(self, code: str, username: str) -> bool:
+        clean = (code or "").strip().upper()
+        if not clean:
+            return False
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE invite_codes
+                SET used_by = ?, used_at = ?, is_active = 0
+                WHERE code = ? AND is_active = 1 AND (used_by IS NULL OR used_by = '')
+                """,
+                (username, now, clean),
+            )
+        return cur.rowcount == 1
+
+    def delete_invite_code(self, code: str) -> bool:
+        clean = (code or "").strip().upper()
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM invite_codes WHERE code = ?", (clean,))
+        return cur.rowcount > 0
 
     # --- Tasks ---
 

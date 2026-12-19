@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import hmac
 from pathlib import Path
 import re
+import secrets
 from urllib.parse import quote
 import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
@@ -91,6 +92,17 @@ class AdminCreateUserRequest(BaseModel):
 class AdminUpdateUserRequest(BaseModel):
     is_active: bool | None = None
     new_password: str | None = None
+
+
+class AdminRegistrationModeRequest(BaseModel):
+    mode: str
+
+
+def _generate_invite_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    p1 = "".join(secrets.choice(alphabet) for _ in range(4))
+    p2 = "".join(secrets.choice(alphabet) for _ in range(4))
+    return f"MEI-{p1}-{p2}"
 
 
 class VideoResolveRequest(BaseModel):
@@ -259,10 +271,22 @@ def create_app(
             raise HTTPException(status_code=400, detail="密码长度至少 6 位")
         return clean, password
 
+    def _registration_mode() -> str:
+        raw = store.get_app_setting("registration_mode", "invite").strip().lower()
+        return "open" if raw == "open" else "invite"
+
     @app.get("/api/health")
     async def health(request: Request):
         user = _get_optional_user(request)
         needs_bootstrap = store.count_users() == 0
+        reg_mode = _registration_mode()
+        invite_required = (not needs_bootstrap) and (reg_mode != "open")
+        registration_open = (
+            needs_bootstrap
+            or reg_mode == "open"
+            or bool(invite_codes)
+            or store.has_available_invite_code()
+        )
         return {
             "status": "ok",
             "ffmpeg": check_ffmpeg(),
@@ -270,8 +294,9 @@ def create_app(
             "auth_required": True,
             "authenticated": bool(user),
             "needs_bootstrap": needs_bootstrap,
-            "invite_required": not needs_bootstrap,
-            "registration_open": needs_bootstrap or bool(invite_codes),
+            "registration_mode": reg_mode,
+            "invite_required": invite_required,
+            "registration_open": registration_open,
             "user": _public_user(user, configured=_user_configured(user)) if user else None,
             "video_platforms": sorted(VIDEO_SUPPORTED_PLATFORMS),
             "default_video_quality": normalize_quality(cfg.default_video_quality),
@@ -285,19 +310,26 @@ def create_app(
     async def register(req: RegisterRequest, response: Response):
         username, password = _validate_username_password(req.username, req.password)
         is_first_user = store.count_users() == 0
-        if not is_first_user:
-            if not invite_codes:
-                raise HTTPException(
-                    status_code=403, detail="当前未开启邀请码注册，请联系管理员"
-                )
-            submitted_code = (req.invite_code or "").strip()
-            if not submitted_code or not any(
-                hmac.compare_digest(submitted_code, c) for c in invite_codes
-            ):
-                raise HTTPException(status_code=403, detail="邀请码无效")
+        reg_mode = _registration_mode()
+        submitted_code = (req.invite_code or "").strip()
 
         if store.get_user_by_username(username):
             raise HTTPException(status_code=409, detail="该用户名已被注册")
+
+        if not is_first_user and reg_mode != "open":
+            matches_env = bool(submitted_code) and any(
+                hmac.compare_digest(submitted_code, c) for c in invite_codes
+            )
+            if not matches_env:
+                if not submitted_code:
+                    raise HTTPException(status_code=403, detail="请填写邀请码")
+                if not store.consume_invite_code(submitted_code, username):
+                    if not invite_codes and not store.has_available_invite_code():
+                        raise HTTPException(
+                            status_code=403,
+                            detail="邀请码无效或已被使用（请联系管理员生成新邀请码）",
+                        )
+                    raise HTTPException(status_code=403, detail="邀请码无效或已被使用")
 
         role = "admin" if is_first_user else "user"
         user = store.create_user(
@@ -437,6 +469,44 @@ def create_app(
         return {"ok": True, "message": f"连接成功！模型 {llm_model} 可用。"}
 
     # --- Admin APIs ---
+
+    @app.get("/api/admin/registration")
+    async def admin_get_registration(_admin: dict = Depends(require_admin)):
+        return {
+            "mode": _registration_mode(),
+            "env_invite_configured": bool(invite_codes),
+            "invite_codes": store.list_invite_codes(),
+        }
+
+    @app.put("/api/admin/registration")
+    async def admin_set_registration(
+        req: AdminRegistrationModeRequest, _admin: dict = Depends(require_admin)
+    ):
+        mode = (req.mode or "").strip().lower()
+        if mode not in ("open", "invite"):
+            raise HTTPException(status_code=400, detail="注册模式仅支持 open 或 invite")
+        store.set_app_setting("registration_mode", mode)
+        return {
+            "mode": mode,
+            "env_invite_configured": bool(invite_codes),
+            "invite_codes": store.list_invite_codes(),
+        }
+
+    @app.post("/api/admin/invites", status_code=201)
+    async def admin_generate_invite(admin: dict = Depends(require_admin)):
+        for _ in range(10):
+            candidate = _generate_invite_code()
+            try:
+                return store.create_invite_code(candidate, created_by=admin["username"])
+            except Exception:
+                continue
+        raise HTTPException(status_code=500, detail="生成邀请码失败，请重试")
+
+    @app.delete("/api/admin/invites/{code}")
+    async def admin_delete_invite(code: str, _admin: dict = Depends(require_admin)):
+        if not store.delete_invite_code(code):
+            raise HTTPException(status_code=404, detail="邀请码不存在")
+        return {"deleted": True}
 
     @app.get("/api/admin/users")
     async def admin_list_users(_admin: dict = Depends(require_admin)):

@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>cc-v2md — 疏影红梅 · 视频转 AI 笔记</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219c" />
-  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219c" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219d" />
+  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219d" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = { darkMode: "class" };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261219c" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219d" />
 </head>
 <body class="min-h-screen flex flex-col relative">
   <!-- 岁寒四友 · 疏影红梅 Canvas 背景 -->
@@ -361,6 +361,27 @@
         <button type="button" id="closeAdminBtn" class="ink-icon-btn">✕</button>
       </div>
 
+      <div class="flex flex-col gap-3 p-3 rounded-lg" style="background: var(--secondary); border: 1px solid var(--border);">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-semibold font-serif-ink">注册模式</span>
+            <span id="regModeBadge" class="px-2 py-0.5 rounded-full text-[11px] font-medium ink-badge">邀请码注册</span>
+          </div>
+          <button type="button" id="toggleRegModeBtn" class="ink-btn-primary px-3 py-1 text-xs font-medium">
+            切换为自由注册
+          </button>
+        </div>
+        <div class="flex flex-col gap-2 pt-2" style="border-top: 1px dashed var(--border);">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold font-serif-ink">🎟️ 邀请码（一次性）</span>
+            <button type="button" id="generateInviteBtn" class="btn-secondary px-2.5 py-1 text-xs font-medium">
+              + 一键生成邀请码
+            </button>
+          </div>
+          <div id="inviteCodeList" class="flex flex-col gap-1.5 max-h-36 overflow-y-auto pr-0.5"></div>
+        </div>
+      </div>
+
       <form id="adminCreateUserForm" class="grid grid-cols-1 sm:grid-cols-12 gap-2">
         <input id="adminNewUsername" type="text" placeholder="新用户名" class="ink-input sm:col-span-4 px-3 py-1.5 text-xs" />
         <input id="adminNewPassword" type="password" placeholder="初始密码（至少6位）" class="ink-input sm:col-span-4 px-3 py-1.5 text-xs" />
@@ -376,6 +397,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=20261219c"></script>
+  <script type="module" src="/static/app.js?v=20261219d"></script>
 </body>
 </html>
