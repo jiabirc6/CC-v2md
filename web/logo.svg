@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 76" width="280" height="76">
+  <defs>
+    <radialGradient id="logoRed" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#e37161"/>
+      <stop offset="70%" stop-color="#b5382a"/>
+      <stop offset="100%" stop-color="#8c2419"/>
+    </radialGradient>
+    <radialGradient id="logoPink" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#f5c6be"/>
+      <stop offset="70%" stop-color="#dd8678"/>
+      <stop offset="100%" stop-color="#b95648"/>
+    </radialGradient>
+    <g id="logoBlossom">
+      <circle cx="0" cy="-6.2" r="4.6"/>
+      <circle cx="5.9" cy="-1.9" r="4.6"/>
+      <circle cx="3.6" cy="5.0" r="4.6"/>
+      <circle cx="-3.6" cy="5.0" r="4.6"/>
+      <circle cx="-5.9" cy="-1.9" r="4.6"/>
+      <circle cx="0" cy="0" r="1.9" fill="#f3d27a"/>
+    </g>
+    <path id="logoPetal" d="M0,-4.5 C2.8,-4.5 3.6,-1.2 2.4,1.8 C1.4,4.2 -1.4,4.2 -2.4,1.8 C-3.6,-1.2 -2.8,-4.5 0,-4.5 Z"/>
+  </defs>
+  <g fill="url(#logoPink)" opacity="0.52">
+    <use href="#logoBlossom" transform="translate(46,24) scale(1.65) rotate(16)"/>
+    <use href="#logoBlossom" transform="translate(178,52) scale(1.35) rotate(-22)"/>
+    <use href="#logoBlossom" transform="translate(234,24) scale(1.1) rotate(8)"/>
+  </g>
+  <g fill="url(#logoRed)" opacity="0.72">
+    <use href="#logoBlossom" transform="translate(92,58) scale(0.95) rotate(-14)"/>
+    <use href="#logoBlossom" transform="translate(212,56) scale(0.75) rotate(32)"/>
+  </g>
+  <g fill="#c95445" opacity="0.55">
+    <use href="#logoPetal" transform="translate(20,48) rotate(28) scale(1.05)"/>
+    <use href="#logoPetal" transform="translate(114,16) rotate(-42) scale(0.95)"/>
+    <use href="#logoPetal" transform="translate(148,64) rotate(55) scale(0.85)"/>
+    <use href="#logoPetal" transform="translate(198,16) rotate(36) scale(0.9)"/>
+    <use href="#logoPetal" transform="translate(256,48) rotate(-58) scale(0.98)"/>
+    <use href="#logoPetal" transform="translate(72,42) rotate(70) scale(0.72)"/>
+    <use href="#logoPetal" transform="translate(132,26) rotate(-18) scale(0.65)"/>
+  </g>
+  <path d="M18,62 Q82,50 132,48" fill="none" stroke="#4a4036" stroke-width="1.6" stroke-linecap="round" opacity="0.32"/>
+  <text x="140" y="45" text-anchor="middle" font-family="'Songti SC','STSong','Noto Serif SC',Georgia,serif" font-size="35" font-weight="700" letter-spacing="1.6" fill="#1e1d1a">CC-v2md</text>
+  <text x="140" y="63" text-anchor="middle" font-family="'Songti SC','STSong',serif" font-size="10.5" letter-spacing="3.5" fill="#6e655a">疏影横斜 · 暗香浮动</text>
+</svg>

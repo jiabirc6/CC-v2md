@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>cc-v2md — 疏影红梅 · 视频转 AI 笔记</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219b" />
-  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219b" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219c" />
+  <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219c" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = { darkMode: "class" };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261219b" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219c" />
 </head>
 <body class="min-h-screen flex flex-col relative">
   <!-- 岁寒四友 · 疏影红梅 Canvas 背景 -->
@@ -23,14 +23,53 @@
   <header class="ink-header sticky top-0 z-20">
     <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <button id="sealBreezeBtn" class="ink-seal" title="点击拂起清风，吹落梅瓣">梅</button>
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="text-lg font-bold tracking-tight font-serif-ink" style="color: var(--foreground);">cc-v2md</span>
-            <span class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded-full ink-badge">抖音 · YouTube · X · B站</span>
-          </div>
-          <p class="hidden sm:block text-[11px] font-serif-ink" style="color: var(--muted-fg);">疏影横斜 · 暗香浮动</p>
-        </div>
+        <button id="sealBreezeBtn" class="brand-logo-btn" title="点击拂起清风，吹落梅瓣" aria-label="CC-v2md">
+          <svg class="brand-logo-svg" viewBox="0 0 280 76" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <radialGradient id="hdrPRed" cx="50%" cy="38%" r="65%">
+                <stop offset="0%" stop-color="#e37161"/>
+                <stop offset="70%" stop-color="#b5382a"/>
+                <stop offset="100%" stop-color="#8c2419"/>
+              </radialGradient>
+              <radialGradient id="hdrPPink" cx="50%" cy="38%" r="65%">
+                <stop offset="0%" stop-color="#f5c6be"/>
+                <stop offset="70%" stop-color="#dd8678"/>
+                <stop offset="100%" stop-color="#b95648"/>
+              </radialGradient>
+              <g id="hdrBlossom">
+                <circle cx="0" cy="-6.2" r="4.6"/>
+                <circle cx="5.9" cy="-1.9" r="4.6"/>
+                <circle cx="3.6" cy="5.0" r="4.6"/>
+                <circle cx="-3.6" cy="5.0" r="4.6"/>
+                <circle cx="-5.9" cy="-1.9" r="4.6"/>
+                <circle cx="0" cy="0" r="1.9" fill="#f3d27a"/>
+              </g>
+              <path id="hdrPetal" d="M0,-4.5 C2.8,-4.5 3.6,-1.2 2.4,1.8 C1.4,4.2 -1.4,4.2 -2.4,1.8 C-3.6,-1.2 -2.8,-4.5 0,-4.5 Z"/>
+            </defs>
+            <g class="brand-blossom-soft" fill="url(#hdrPPink)">
+              <use href="#hdrBlossom" transform="translate(46,24) scale(1.65) rotate(16)"/>
+              <use href="#hdrBlossom" transform="translate(178,52) scale(1.35) rotate(-22)"/>
+              <use href="#hdrBlossom" transform="translate(234,24) scale(1.1) rotate(8)"/>
+            </g>
+            <g fill="url(#hdrPRed)" opacity="0.72">
+              <use href="#hdrBlossom" transform="translate(92,58) scale(0.95) rotate(-14)"/>
+              <use href="#hdrBlossom" transform="translate(212,56) scale(0.75) rotate(32)"/>
+            </g>
+            <g class="brand-petals">
+              <use href="#hdrPetal" transform="translate(20,48) rotate(28) scale(1.05)"/>
+              <use href="#hdrPetal" transform="translate(114,16) rotate(-42) scale(0.95)"/>
+              <use href="#hdrPetal" transform="translate(148,64) rotate(55) scale(0.85)"/>
+              <use href="#hdrPetal" transform="translate(198,16) rotate(36) scale(0.9)"/>
+              <use href="#hdrPetal" transform="translate(256,48) rotate(-58) scale(0.98)"/>
+              <use href="#hdrPetal" transform="translate(72,42) rotate(70) scale(0.72)"/>
+              <use href="#hdrPetal" transform="translate(132,26) rotate(-18) scale(0.65)"/>
+            </g>
+            <path class="brand-twig" d="M18,62 Q82,50 132,48" fill="none" stroke-width="1.6" stroke-linecap="round"/>
+            <text x="140" y="45" text-anchor="middle" font-family="'Songti SC','STSong','Noto Serif SC',Georgia,serif" font-size="35" font-weight="700" letter-spacing="1.6" fill="var(--foreground)">CC-v2md</text>
+            <text x="140" y="63" text-anchor="middle" font-family="'Songti SC','STSong',serif" font-size="10.5" letter-spacing="3.5" fill="var(--muted-fg)">疏影横斜 · 暗香浮动</text>
+          </svg>
+        </button>
+        <span class="hidden md:inline-block text-xs px-2.5 py-0.5 rounded-full ink-badge">抖音 · YouTube · X · B站</span>
       </div>
       <div class="flex items-center gap-2">
         <div id="userBar" class="hidden flex items-center gap-1.5">
@@ -337,6 +376,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=20261219b"></script>
+  <script type="module" src="/static/app.js?v=20261219c"></script>
 </body>
 </html>

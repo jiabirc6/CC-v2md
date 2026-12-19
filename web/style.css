@@ -79,6 +79,36 @@ body::before {
   -webkit-backdrop-filter: blur(12px);
 }
 
+/* 疏影无界 Brand Logo */
+.brand-logo-btn {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.25s ease, opacity 0.2s ease;
+}
+.brand-logo-btn:hover {
+  transform: scale(1.03);
+}
+.brand-logo-svg {
+  height: 3.1rem;
+  width: auto;
+  display: block;
+}
+@media (max-width: 639px) {
+  .brand-logo-svg {
+    height: 2.55rem;
+  }
+}
+.brand-blossom-soft { opacity: 0.52; }
+.dark .brand-blossom-soft { opacity: 0.42; }
+.brand-petals { fill: #c95445; opacity: 0.55; }
+.dark .brand-petals { fill: #e07c6d; opacity: 0.52; }
+.brand-twig { stroke: #4a4036; opacity: 0.32; }
+.dark .brand-twig { stroke: #c8bfb0; opacity: 0.22; }
+
 /* 朱砂方印 */
 .ink-seal {
   width: 2rem;
