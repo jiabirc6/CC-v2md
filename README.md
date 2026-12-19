@@ -42,8 +42,8 @@
 ### 1. 克隆仓库并创建配置文件
 
 ```bash
-git clone https://github.com/jiabirc6/video2md.git
-cd video2md
+git clone https://github.com/jiabirc6/CC-v2md.git
+cd CC-v2md
 cp .env.example .env
 ```
 
